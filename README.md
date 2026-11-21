@@ -1,0 +1,149 @@
+# Canalizacion de datos meteorologicos: CDMX y zona metropolitana
+
+Pipeline ETL en Python que extrae el clima actual de cinco zonas de la Ciudad
+de Mexico y su zona metropolitana desde la API de OpenWeatherMap, limpia y
+normaliza los datos, y los carga en PostgreSQL para su analisis posterior.
+
+Proyecto de portafolio enfocado en los fundamentos de ingenieria de datos:
+extraccion desde una API publica, transformacion de datos crudos y carga en
+una base de datos relacional.
+
+## Estado del proyecto
+
+- [x] Estructura del repositorio
+- [x] Esquema de base de datos (`sql/schema.sql`)
+- [x] Configuracion via variables de entorno
+- [x] Extraccion (`src/extract.py`)
+- [x] Transformacion (`src/transform.py`)
+- [ ] Carga (`src/load.py`)
+- [ ] Orquestador (`run_etl.py`)
+- [x] Pruebas unitarias de extraccion y transformacion
+- [ ] Pruebas unitarias de carga
+- [ ] CI con GitHub Actions
+
+## Zonas monitoreadas
+
+| Zona | Municipio/Alcaldia | Por que se incluyo |
+|---|---|---|
+| Centro Historico | Cuauhtemoc, CDMX | Referencia central, menor altitud relativa |
+| Tlalpan Centro | Tlalpan, CDMX | Zona sur, mayor altitud, suele ser mas fria |
+| Iztapalapa Centro | Iztapalapa, CDMX | Zona oriente, alta densidad poblacional |
+| Ecatepec Centro | Ecatepec de Morelos, Edo. Mex. | Zona norte metropolitana, fuera de CDMX |
+| Naucalpan Centro | Naucalpan de Juarez, Edo. Mex. | Zona poniente metropolitana, fuera de CDMX |
+
+## Arquitectura
+
+```
+OpenWeatherMap API
+        |
+        v
+  src/extract.py   ->  datos crudos en memoria (lista de dicts / JSON)
+        |
+        v
+  src/transform.py ->  limpieza, conversion de unidades, validacion
+        |
+        v
+  src/load.py      ->  INSERT en PostgreSQL (locations + weather_readings)
+        |
+        v
+   PostgreSQL (Docker)
+```
+
+## Decisiones de diseno
+
+Documentar el porque de cada decision es tan importante como el codigo
+mismo para un proyecto de portafolio. Aqui va el registro:
+
+- **psycopg2 con SQL parametrizado en lugar de un ORM o `pandas.to_sql`**:
+  los dos repos de referencia usan SQLAlchemy o Spark. Aqui se eligio SQL
+  directo a proposito, para practicar control fino sobre las consultas
+  (UPSERTs, manejo de duplicados) y porque ya tengo experiencia con un ORM
+  via Django REST Framework. Ver el SQL real ayuda a entender que hace el
+  ORM "por debajo".
+- **Restriccion UNIQUE en `(location_id, recorded_at)`**: el pipeline se
+  puede ejecutar mas de una vez sin generar filas duplicadas. Esto es
+  idempotencia, una propiedad que cualquier pipeline de produccion
+  necesita porque los reintentos y las ejecuciones manuales son inevitables.
+- **Variables de entorno con fallo inmediato (`fail fast`)**: si falta una
+  variable obligatoria, el programa truena al arrancar con un mensaje claro,
+  en vez de fallar a medias en el paso de carga, despues de haber gastado
+  llamadas a la API.
+- **Docker Compose solo para PostgreSQL**: la base de datos se levanta de
+  forma reproducible con un comando, pero el codigo Python corre en el
+  entorno local. Esto evita la complejidad de dockerizar todo desde el
+  inicio, manteniendo el enfoque en el codigo del ETL.
+- **Tabla `locations` separada de `weather_readings`**: evita repetir
+  nombre, municipio y coordenadas en cada lectura. Es la misma idea de
+  normalizacion que un esquema en estrella simplificado (dimension +
+  hechos), sin el peso de herramientas como Spark que no se justifican
+  para este volumen de datos.
+- **Conversion de Kelvin a Celsius hecha a mano en `transform.py`**: la
+  API de OpenWeatherMap puede regresar Celsius directo con el parametro
+  `units=metric`. A proposito no se usa ese parametro: el enunciado del
+  proyecto pide practicar la conversion de unidades, asi que extraer
+  datos en Kelvin y convertirlos explicitamente es mas codigo, pero es
+  el punto del ejercicio.
+- **`transform_one` regresa `None` en vez de lanzar una excepcion** cuando
+  falta temperatura o marca de tiempo, pero conserva el registro con
+  campos opcionales en `NULL` (humedad, viento, etc.) cuando solo falta
+  un dato secundario. La diferencia es a proposito: un dato indispensable
+  ausente invalida el registro completo, uno opcional no.
+
+## Como correrlo
+
+### Requisitos
+
+- Python 3.11 o superior
+- Docker y Docker Compose
+- Una API key gratuita de OpenWeatherMap (https://openweathermap.org/api)
+
+### Pasos
+
+1. Clonar el repositorio y entrar a la carpeta.
+2. Crear y activar un entorno virtual:
+
+   ```
+   python3 -m venv venv
+   source venv/bin/activate
+   ```
+
+3. Instalar dependencias:
+
+   ```
+   pip install -r requirements.txt
+   ```
+
+4. Copiar `.env.example` a `.env` y llenar tu API key y credenciales de
+   PostgreSQL:
+
+   ```
+   cp .env.example .env
+   ```
+
+5. Levantar PostgreSQL (el esquema se crea automaticamente en el primer
+   arranque gracias al volumen de inicializacion):
+
+   ```
+   docker compose up -d
+   ```
+
+6. (Pendiente, llega en el siguiente paso del proyecto) ejecutar el ETL.
+
+## Como se construyo
+
+Construi este proyecto haciendo *pair programming* con Claude, el asistente
+de IA de Anthropic. Funciono como trabajar con un companero que tiene mas
+experiencia: decidimos juntos cada parte del diseno (la API, el esquema, la
+estrategia de reintentos, las pruebas), Claude propuso implementaciones y
+explico por que las hacia asi, y yo revise, cuestione y ajuste el codigo
+antes de integrarlo. El registro de decisiones de arriba salio de esas
+discusiones.
+
+## Posibles mejoras futuras
+
+- Agregar pronostico a 5 dias, no solo clima actual.
+- Orquestar con Airflow para ejecuciones programadas.
+- Exponer los datos cargados a traves de una API hecha con Django REST
+  Framework.
+- Agregar una tabla de control de ejecuciones del pipeline (pipeline runs)
+  para monitoreo.

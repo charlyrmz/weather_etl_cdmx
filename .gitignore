@@ -1,0 +1,19 @@
+# Entornos y dependencias
+venv/
+.venv/
+__pycache__/
+*.pyc
+
+# Secretos y configuracion local
+.env
+
+# Datos y artefactos locales
+*.log
+.pytest_cache/
+.coverage
+htmlcov/
+
+# Sistema operativo / editor
+.DS_Store
+.vscode/
+.idea/
