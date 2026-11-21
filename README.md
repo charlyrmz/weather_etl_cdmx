@@ -16,9 +16,10 @@ una base de datos relacional.
 - [x] Extraccion (`src/extract.py`)
 - [x] Transformacion (`src/transform.py`)
 - [x] Carga (`src/load.py`)
-- [ ] Orquestador (`run_etl.py`)
+- [x] Orquestador (`run_etl.py`)
 - [x] Pruebas unitarias de extraccion y transformacion
 - [x] Pruebas de integracion de carga (contra PostgreSQL real)
+- [x] Pruebas del orquestador
 - [ ] CI con GitHub Actions
 
 ## Zonas monitoreadas
@@ -100,6 +101,13 @@ mismo para un proyecto de portafolio. Aqui va el registro:
   `load.py` necesita el `location_id` de todas las ubicaciones. En las
   lecturas si conviene `DO NOTHING`: lo que regresa `RETURNING` permite
   contar cuantas lecturas eran nuevas y cuantas eran duplicadas.
+- **El orquestador comunica el resultado con codigos de salida**: `0` si
+  todo salio bien, `1` si fallo todo (no se extrajo nada o la carga lanzo
+  un error) y `2` si la corrida fue parcial (falto alguna ubicacion, pero
+  se cargo el resto). Un cron o GitHub Actions lee ese codigo para saber
+  si algo salio mal sin tener que leer los logs. Si una API key invalida
+  terminara con `0`, una corrida programada fallaria en silencio todos
+  los dias.
 - **Las pruebas de carga usan un PostgreSQL real, no mocks**: lo que se
   prueba es el SQL (conflictos, transacciones, tipos). Cada prueba crea un
   esquema temporal y lo borra al terminar, asi que nunca toca los datos
@@ -152,11 +160,14 @@ mismo para un proyecto de portafolio. Aqui va el registro:
    pytest
    ```
 
-7. Ejecutar extraccion, transformacion y carga:
+7. Ejecutar el pipeline completo:
 
    ```
-   python -m src.load
+   python run_etl.py
    ```
+
+   Con `--dry-run` extrae y transforma, pero no escribe nada en la base.
+   Sirve para revisar los datos antes de cargarlos.
 
 ## Como se construyo
 
