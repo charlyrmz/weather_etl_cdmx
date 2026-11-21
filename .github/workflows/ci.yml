@@ -1,0 +1,52 @@
+# Corre todas las pruebas en cada push y pull request.
+# Levanta un PostgreSQL 16 como servicio para que las pruebas de
+# integracion de load.py corran de verdad en vez de omitirse.
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+
+jobs:
+  tests:
+    runs-on: ubuntu-latest
+    strategy:
+      matrix:
+        python-version: ["3.12", "3.13"]
+
+    services:
+      postgres:
+        image: postgres:16-alpine
+        env:
+          POSTGRES_DB: weather_test
+          POSTGRES_USER: ci_user
+          POSTGRES_PASSWORD: ci_password
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U ci_user -d weather_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    env:
+      # Credenciales solo del contenedor efimero de CI, no son secretos reales.
+      TEST_DATABASE_URL: postgresql://ci_user:ci_password@localhost:5432/weather_test
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: ${{ matrix.python-version }}
+          cache: pip
+          cache-dependency-path: requirements*.txt
+
+      - name: Instalar dependencias
+        run: pip install -r requirements-dev.txt
+
+      - name: Correr pruebas
+        # -rs muestra por que se omitio una prueba; si las de integracion
+        # aparecen como "skipped", el servicio de Postgres no levanto bien.
+        run: pytest -v -rs

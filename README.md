@@ -20,7 +20,7 @@ una base de datos relacional.
 - [x] Pruebas unitarias de extraccion y transformacion
 - [x] Pruebas de integracion de carga (contra PostgreSQL real)
 - [x] Pruebas del orquestador
-- [ ] CI con GitHub Actions
+- [x] CI con GitHub Actions (pruebas con PostgreSQL real en cada push)
 
 ## Zonas monitoreadas
 

@@ -9,8 +9,9 @@ cursor.execute con cierto texto, no que ese texto haga lo correcto.
 Aislamiento: cada prueba crea un esquema temporal (test_<uuid>), corre
 ahi sql/schema.sql y lo borra al terminar. Nunca toca las tablas reales.
 
-Si no hay un PostgreSQL disponible, las pruebas se marcan como "skipped"
-en vez de fallar, para que la suite unitaria siga corriendo sin Docker.
+Si no hay un PostgreSQL disponible en local, las pruebas se marcan como "skipped"
+en vez de fallar, para que la suite unitaria siga corriendo sin Docker. En CI
+(TEST_DATABASE_URL definida) una base inaccesible si es un error.
 """
 
 import os
@@ -86,6 +87,10 @@ def db_unavailable_reason():
 @pytest.fixture
 def conn(db_unavailable_reason):
     if db_unavailable_reason:
+        if os.environ.get("TEST_DATABASE_URL"):
+            # En CI la base DEBE existir: omitir aqui dejaria el CI en verde
+            # sin haber probado la carga.
+            pytest.fail(f"TEST_DATABASE_URL definida pero inaccesible: {db_unavailable_reason}")
         pytest.skip(f"PostgreSQL no disponible: {db_unavailable_reason}")
     connection = _connect()
 
