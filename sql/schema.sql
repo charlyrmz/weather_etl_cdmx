@@ -1,6 +1,8 @@
 -- Esquema para el pipeline de clima de la Ciudad de Mexico y zona metropolitana.
 -- Diseno simple tipo "dimension + hechos": locations es la dimension,
 -- weather_readings es la tabla de hechos que crece con cada ejecucion del ETL.
+-- Las fechas usan TIMESTAMPTZ: Postgres guarda el instante exacto en UTC y
+-- nunca depende de la zona horaria de la sesion que inserta o consulta.
 
 CREATE TABLE IF NOT EXISTS locations (
     location_id     SERIAL PRIMARY KEY,
@@ -8,14 +10,14 @@ CREATE TABLE IF NOT EXISTS locations (
     municipio       VARCHAR(100) NOT NULL,
     latitude        NUMERIC(8, 5) NOT NULL,
     longitude       NUMERIC(8, 5) NOT NULL,
-    created_at      TIMESTAMP NOT NULL DEFAULT NOW(),
+    created_at      TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (name, municipio)
 );
 
 CREATE TABLE IF NOT EXISTS weather_readings (
     reading_id          SERIAL PRIMARY KEY,
     location_id         INTEGER NOT NULL REFERENCES locations(location_id),
-    recorded_at         TIMESTAMP NOT NULL,        -- timestamp que reporta la API (UTC)
+    recorded_at         TIMESTAMPTZ NOT NULL,      -- momento de la medicion que reporta la API
     temperature_c       NUMERIC(5, 2),
     feels_like_c        NUMERIC(5, 2),
     humidity_pct        SMALLINT,
@@ -23,7 +25,7 @@ CREATE TABLE IF NOT EXISTS weather_readings (
     wind_speed_ms       NUMERIC(5, 2),
     weather_main        VARCHAR(50),
     weather_description VARCHAR(120),
-    ingested_at          TIMESTAMP NOT NULL DEFAULT NOW(),
+    ingested_at         TIMESTAMPTZ NOT NULL DEFAULT NOW(),
     UNIQUE (location_id, recorded_at)
 );
 

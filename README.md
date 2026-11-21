@@ -15,10 +15,10 @@ una base de datos relacional.
 - [x] Configuracion via variables de entorno
 - [x] Extraccion (`src/extract.py`)
 - [x] Transformacion (`src/transform.py`)
-- [ ] Carga (`src/load.py`)
+- [x] Carga (`src/load.py`)
 - [ ] Orquestador (`run_etl.py`)
 - [x] Pruebas unitarias de extraccion y transformacion
-- [ ] Pruebas unitarias de carga
+- [x] Pruebas de integracion de carga (contra PostgreSQL real)
 - [ ] CI con GitHub Actions
 
 ## Zonas monitoreadas
@@ -88,6 +88,22 @@ mismo para un proyecto de portafolio. Aqui va el registro:
   campos opcionales en `NULL` (humedad, viento, etc.) cuando solo falta
   un dato secundario. La diferencia es a proposito: un dato indispensable
   ausente invalida el registro completo, uno opcional no.
+- **`TIMESTAMPTZ` en lugar de `TIMESTAMP`**: con `TIMESTAMP` (sin zona
+  horaria), Postgres guarda la hora "de reloj" y el resultado depende de la
+  zona horaria de la sesion que inserta. `TIMESTAMPTZ` guarda el instante
+  exacto en UTC, asi que una consulta hecha con hora de la Ciudad de Mexico
+  y otra hecha en UTC ven el mismo momento.
+- **La carga es una sola transaccion**: si falla a la mitad, se revierte
+  todo, y nunca quedan ubicaciones o lecturas cargadas a medias.
+- **`ON CONFLICT DO UPDATE` para ubicaciones y `DO NOTHING` para lecturas**:
+  con `DO NOTHING`, `RETURNING` no regresa las filas que ya existian, y
+  `load.py` necesita el `location_id` de todas las ubicaciones. En las
+  lecturas si conviene `DO NOTHING`: lo que regresa `RETURNING` permite
+  contar cuantas lecturas eran nuevas y cuantas eran duplicadas.
+- **Las pruebas de carga usan un PostgreSQL real, no mocks**: lo que se
+  prueba es el SQL (conflictos, transacciones, tipos). Cada prueba crea un
+  esquema temporal y lo borra al terminar, asi que nunca toca los datos
+  reales. Si no hay base disponible, esas pruebas se omiten.
 
 ## Como correrlo
 
@@ -127,7 +143,20 @@ mismo para un proyecto de portafolio. Aqui va el registro:
    docker compose up -d
    ```
 
-6. (Pendiente, llega en el siguiente paso del proyecto) ejecutar el ETL.
+   Si ya tienes PostgreSQL instalado en tu maquina usando el puerto 5432,
+   pon `POSTGRES_PORT=5433` en tu `.env`.
+
+6. Correr las pruebas (las de carga necesitan el contenedor del paso 5):
+
+   ```
+   pytest
+   ```
+
+7. Ejecutar extraccion, transformacion y carga:
+
+   ```
+   python -m src.load
+   ```
 
 ## Como se construyo
 
