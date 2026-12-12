@@ -1,0 +1,9 @@
+# Herramientas de desarrollo. Se compila a requirements-dev.txt con:
+#   pip-compile --generate-hashes --allow-unsafe requirements-dev.in
+# -c obliga a usar exactamente las mismas versiones que el pipeline.
+-c requirements.txt
+-r requirements.in
+pytest==9.2.0
+requests-mock==1.12.1
+ruff==0.17.6
+pip-tools==7.7.0

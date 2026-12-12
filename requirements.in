@@ -1,0 +1,7 @@
+# Dependencias directas del pipeline. NO se instala desde aqui: este archivo
+# se compila a requirements.txt (todas las dependencias, incluidas las
+# transitivas, con version exacta y hash) con:
+#   pip-compile --generate-hashes --allow-unsafe requirements.in
+requests==2.34.2
+python-dotenv==1.2.4
+psycopg2-binary==2.9.13
