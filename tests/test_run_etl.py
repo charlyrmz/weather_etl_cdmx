@@ -11,6 +11,7 @@ Lo que mas importa aqui son los codigos de salida y la bitacora
 import pytest
 
 import run_etl
+from src.extract import ExtractionResult
 from src.load import LoadResult
 from src.locations import LOCATIONS
 
@@ -24,8 +25,11 @@ def _payload(dt: int = 1700000000) -> dict:
     }
 
 
-def _extracted(locations=LOCATIONS, payload_fn=_payload):
-    return [{"location": loc, "raw_payload": payload_fn()} for loc in locations]
+def _extracted(locations=LOCATIONS, payload_fn=_payload, failures=None):
+    return ExtractionResult(
+        extracted=[{"location": loc, "raw_payload": payload_fn()} for loc in locations],
+        failures=failures or [],
+    )
 
 
 class FakeConnection:
@@ -80,7 +84,9 @@ def test_triggered_by_comes_from_github_actions(monkeypatch, db):
 
 
 def test_nothing_extracted_fails_and_is_recorded(monkeypatch, db):
-    monkeypatch.setattr(run_etl, "extract_all", lambda: [])
+    monkeypatch.setattr(
+        run_etl, "extract_all", lambda: _extracted([], failures=["Centro Historico: 401"])
+    )
 
     assert run_etl.run() == run_etl.EXIT_FAILURE
 
@@ -88,26 +94,35 @@ def test_nothing_extracted_fails_and_is_recorded(monkeypatch, db):
     (run,) = db["runs"]
     assert run.status == "failed"
     assert "ninguna ubicacion" in run.error_message
+    assert "Centro Historico: 401" in run.error_message
 
 
 def test_missing_location_is_partial_but_still_loads(monkeypatch, db):
-    monkeypatch.setattr(run_etl, "extract_all", lambda: _extracted(LOCATIONS[:3]))
+    monkeypatch.setattr(
+        run_etl,
+        "extract_all",
+        lambda: _extracted(LOCATIONS[:3], failures=["Ecatepec Centro: 500", "Naucalpan: 500"]),
+    )
 
     assert run_etl.run() == run_etl.EXIT_PARTIAL
 
     assert len(db["loads"][0]) == 3
-    assert db["runs"][0].status == "partial"
+    run = db["runs"][0]
+    assert run.status == "partial"
+    # La causa queda en la bitacora, no solo en el log.
+    assert "Ecatepec Centro: 500" in run.error_message
 
 
 def test_record_discarded_by_transform_counts_as_partial(monkeypatch, db):
     extracted = _extracted()
-    extracted[0]["raw_payload"].pop("dt")  # transform lo descarta por no tener timestamp
+    extracted.extracted[0]["raw_payload"].pop("dt")  # transform lo descarta por no tener timestamp
     monkeypatch.setattr(run_etl, "extract_all", lambda: extracted)
 
     assert run_etl.run() == run_etl.EXIT_PARTIAL
 
     run = db["runs"][0]
     assert (run.extracted, run.transformed) == (5, 4)
+    assert "1 descartadas" in run.error_message
 
 
 def test_all_records_discarded_fails_without_loading(monkeypatch, db):
@@ -165,3 +180,54 @@ def test_dry_run_never_touches_the_db(monkeypatch, db):
     assert run_etl.main(["--dry-run"]) == run_etl.EXIT_OK
     assert db["loads"] == []
     assert db["runs"] == []
+
+
+def test_unexpected_error_is_still_recorded(monkeypatch, db):
+    def _boom():
+        raise TypeError("dt llego como texto")
+
+    monkeypatch.setattr(run_etl, "extract_all", _boom)
+
+    assert run_etl.run() == run_etl.EXIT_FAILURE
+
+    (run,) = db["runs"]
+    assert run.status == "failed"
+    assert "TypeError" in run.error_message
+    assert db["conn"].closed
+
+
+def test_schema_error_closes_the_connection(monkeypatch, db):
+    def _broken_schema(_conn):
+        raise RuntimeError("permiso denegado")
+
+    monkeypatch.setattr(run_etl, "ensure_schema", _broken_schema)
+    monkeypatch.setattr(run_etl, "extract_all", lambda: _extracted())
+
+    assert run_etl.run() == run_etl.EXIT_FAILURE
+    assert db["conn"].closed
+
+
+def test_connection_error_never_logs_its_message(monkeypatch, db, caplog):
+    # Mensaje real de libpq ante un DSN con un espacio sin codificar: copia
+    # la contrasena tal cual. Ese mensaje no debe llegar al log.
+    def _bad_dsn():
+        raise ValueError('invalid dsn: unexpected spaces found in "SECRET PW"')
+
+    monkeypatch.setattr(run_etl, "get_connection", _bad_dsn)
+
+    assert run_etl.run() == run_etl.EXIT_FAILURE
+    assert "SECRET PW" not in caplog.text
+    assert "ValueError" in caplog.text
+
+
+def test_load_error_message_is_redacted(monkeypatch, db, caplog):
+    def _leaky_load(_conn, _records):
+        raise RuntimeError("fallo con postgresql://u:supersecreta@host/db")
+
+    monkeypatch.setattr(run_etl, "extract_all", lambda: _extracted())
+    monkeypatch.setattr(run_etl, "load_records", _leaky_load)
+
+    run_etl.run()
+
+    assert "supersecreta" not in caplog.text
+    assert "supersecreta" not in db["runs"][0].error_message

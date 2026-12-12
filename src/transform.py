@@ -107,6 +107,6 @@ if __name__ == "__main__":
     from src.extract import extract_all
 
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    clean_records = transform_all(extract_all())
+    clean_records = transform_all(extract_all().extracted)
     for r in clean_records:
         print(r)

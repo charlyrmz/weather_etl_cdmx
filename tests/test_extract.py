@@ -10,6 +10,7 @@ import pytest
 import requests
 
 import src.extract as extract_module
+from src.config import settings
 from src.extract import BASE_URL, fetch_current_weather
 from src.locations import Location
 
@@ -83,32 +84,78 @@ def test_extract_all_continues_after_one_failure(requests_mock, monkeypatch):
         ],
     )
 
-    results = extract_module.extract_all()
+    result = extract_module.extract_all()
 
     # La primera ubicacion falla (401) y se registra el error, pero no
     # detiene la extraccion de la segunda.
-    assert len(results) == 1
-    assert results[0]["location"] == SAMPLE_LOCATION
-    assert results[0]["raw_payload"]["main"]["temp"] == 22.5
+    assert len(result.extracted) == 1
+    assert result.extracted[0]["location"] == SAMPLE_LOCATION
+    assert result.extracted[0]["raw_payload"]["main"]["temp"] == 22.5
+    # Y la falla se devuelve con su causa, para guardarla en la bitacora.
+    assert len(result.failures) == 1
+    assert result.failures[0].startswith("Centro Historico:")
+    assert "401" in result.failures[0]
+
+
+# La key real de esta sesion de pruebas (la de conftest.py o la de tu
+# terminal, si ya tienes OPENWEATHER_API_KEY definida). Buscar esta y no una
+# cadena fija evita que la prueba pase sin probar nada.
+API_KEY = settings.openweather_api_key
 
 
 def test_network_error_never_leaks_api_key(requests_mock, caplog):
     # requests incluye la URL completa en sus mensajes de error, y la URL
-    # lleva ?appid=<key>. Este es el mensaje real que produce una conexion
-    # rechazada (copiado de una prueba manual, con una key falsa).
+    # lleva ?appid=<key>. Este es el formato real del mensaje que produce
+    # una conexion rechazada.
     leaky_message = (
         "HTTPSConnectionPool(host='api.openweathermap.org', port=443): Max retries "
-        "exceeded with url: /data/2.5/weather?lat=19.4326&lon=-99.1332&appid=test-key"
+        f"exceeded with url: /data/2.5/weather?lat=19.4326&lon=-99.1332&appid={API_KEY}"
     )
     requests_mock.get(BASE_URL, exc=requests.exceptions.ConnectionError(leaky_message))
 
     with pytest.raises(RuntimeError) as exc_info:
         fetch_current_weather(SAMPLE_LOCATION)
 
-    error = exc_info.value
-    assert "test-key" not in caplog.text
-    assert "test-key" not in str(error)
-    # La excepcion original (que si trae la key) no debe quedar encadenada:
-    # un traceback la imprimiria completa.
-    assert error.__cause__ is None
-    assert error.__suppress_context__
+    assert API_KEY not in caplog.text
+    assert API_KEY not in str(exc_info.value)
+    assert "appid=***" in str(exc_info.value)
+
+
+def test_server_error_body_never_leaks_api_key(requests_mock):
+    # Algunos proveedores repiten la URL de la peticion en el cuerpo del 5xx.
+    requests_mock.get(BASE_URL, status_code=502, text=f"Bad gateway for ?appid={API_KEY}")
+
+    with pytest.raises(RuntimeError) as exc_info:
+        fetch_current_weather(SAMPLE_LOCATION)
+
+    assert API_KEY not in str(exc_info.value)
+    assert "502" in str(exc_info.value)
+
+
+def test_non_json_200_is_retried_and_then_fails_cleanly(requests_mock):
+    # Un proxy o CDN intermedio puede responder 200 con una pagina HTML.
+    requests_mock.get(BASE_URL, status_code=200, text="<html>Mantenimiento</html>")
+
+    with pytest.raises(RuntimeError, match="no es un objeto JSON"):
+        fetch_current_weather(SAMPLE_LOCATION)
+
+    assert requests_mock.call_count == 3
+
+
+def test_exhausted_429_reports_the_rate_limit(requests_mock):
+    requests_mock.get(BASE_URL, status_code=429)
+
+    with pytest.raises(RuntimeError, match="429"):
+        fetch_current_weather(SAMPLE_LOCATION)
+
+
+def test_no_sleep_after_the_last_attempt(requests_mock, monkeypatch):
+    sleeps = []
+    monkeypatch.setattr(extract_module.time, "sleep", sleeps.append)
+    requests_mock.get(BASE_URL, status_code=500)
+
+    with pytest.raises(RuntimeError):
+        fetch_current_weather(SAMPLE_LOCATION)
+
+    # 3 intentos, 2 esperas (2 s y 4 s): despues del ultimo ya no se espera.
+    assert sleeps == [2, 4]

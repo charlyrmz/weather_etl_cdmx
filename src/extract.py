@@ -9,14 +9,15 @@ ejemplo sin depender de la API real cada vez.
 """
 
 import logging
-import re
 import time
+from dataclasses import dataclass, field
 from typing import Any
 
 import requests
 
 from src.config import settings
 from src.locations import LOCATIONS, Location
+from src.redaction import redact
 
 logger = logging.getLogger(__name__)
 
@@ -26,13 +27,22 @@ MAX_RETRIES = 3
 RETRY_BACKOFF_SECONDS = 2
 
 # requests incluye la URL completa (con ?appid=<key>) en sus mensajes de
-# error. Todo texto de error que vaya a un log o a una excepcion pasa
-# primero por _redact, para que la key nunca quede escrita en ningun lado.
-_API_KEY_PATTERN = re.compile(r"(appid=)[^&\s'\"]+")
+# error: todo texto de error pasa por redact() antes de ir a un log.
 
 
-def _redact(text: str) -> str:
-    return _API_KEY_PATTERN.sub(r"\1***", text)
+def _wait_before_retry(attempt: int) -> None:
+    """Backoff lineal (2 s, 4 s...). No espera despues del ultimo intento:
+    ya no hay siguiente intento, y solo alargaria la corrida."""
+    if attempt < MAX_RETRIES:
+        time.sleep(RETRY_BACKOFF_SECONDS * attempt)
+
+
+@dataclass
+class ExtractionResult:
+    # Cada elemento: {"location": Location, "raw_payload": dict}
+    extracted: list[dict[str, Any]] = field(default_factory=list)
+    # Una entrada por ubicacion que fallo: "Nombre: motivo" (ya sin la key).
+    failures: list[str] = field(default_factory=list)
 
 
 def fetch_current_weather(location: Location) -> dict[str, Any]:
@@ -56,15 +66,28 @@ def fetch_current_weather(location: Location) -> dict[str, Any]:
         try:
             response = requests.get(BASE_URL, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
         except requests.exceptions.RequestException as exc:
-            last_error = _redact(f"{type(exc).__name__}: {exc}")
+            last_error = redact(f"{type(exc).__name__}: {exc}")
             logger.warning(
                 "Intento %s/%s fallo para %s: %s", attempt, MAX_RETRIES, location.name, last_error
             )
-            time.sleep(RETRY_BACKOFF_SECONDS * attempt)
+            _wait_before_retry(attempt)
             continue
 
         if response.status_code == 200:
-            return response.json()
+            # Un 200 no garantiza JSON: un proxy o CDN intermedio puede
+            # responder con una pagina HTML. Se trata como error transitorio.
+            try:
+                payload = response.json()
+            except ValueError:
+                payload = None
+            if isinstance(payload, dict):
+                return payload
+            last_error = "Respuesta 200 que no es un objeto JSON"
+            logger.warning(
+                "Intento %s/%s fallo para %s: %s", attempt, MAX_RETRIES, location.name, last_error
+            )
+            _wait_before_retry(attempt)
+            continue
 
         if response.status_code == 401:
             raise RuntimeError(
@@ -79,18 +102,19 @@ def fetch_current_weather(location: Location) -> dict[str, Any]:
             )
 
         if response.status_code == 429:
+            last_error = "OpenWeatherMap respondio 429 (limite de tasa)"
             logger.warning(
                 "Limite de tasa alcanzado (429) en intento %s/%s para %s",
                 attempt,
                 MAX_RETRIES,
                 location.name,
             )
-            time.sleep(RETRY_BACKOFF_SECONDS * attempt)
+            _wait_before_retry(attempt)
             continue
 
         # Otros codigos, casi siempre 5xx del lado del proveedor: reintentar
-        last_error = _redact(f"OpenWeatherMap respondio {response.status_code}: {response.text}")
-        time.sleep(RETRY_BACKOFF_SECONDS * attempt)
+        last_error = redact(f"OpenWeatherMap respondio {response.status_code}: {response.text}")
+        _wait_before_retry(attempt)
 
     # "from None" a proposito: encadenar la excepcion original de requests
     # haria que un traceback imprimiera su mensaje completo, con la key.
@@ -100,29 +124,31 @@ def fetch_current_weather(location: Location) -> dict[str, Any]:
     ) from None
 
 
-def extract_all() -> list[dict[str, Any]]:
+def extract_all() -> ExtractionResult:
     """Extrae el clima actual de todas las ubicaciones configuradas.
 
-    Devuelve una lista de diccionarios `{"location": Location, "raw_payload": dict}`.
     Se guarda la ubicacion junto con su payload (en vez de solo el payload)
     para que transform.py no tenga que adivinar a que ubicacion pertenece
     cada respuesta comparando coordenadas flotantes.
 
     Si una ubicacion falla, se registra el error y se sigue con las demas:
-    una ubicacion caida no debe tirar todo el pipeline.
+    una ubicacion caida no debe tirar todo el pipeline. Las fallas se
+    devuelven tambien, para que el orquestador guarde la causa en la
+    bitacora (pipeline_runs) y no solo en el log.
     """
-    extracted: list[dict[str, Any]] = []
+    result = ExtractionResult()
     for location in LOCATIONS:
         try:
             payload = fetch_current_weather(location)
-            extracted.append({"location": location, "raw_payload": payload})
+            result.extracted.append({"location": location, "raw_payload": payload})
             logger.info("Extraido clima de %s", location.name)
         except RuntimeError as exc:
             logger.error("No se pudo extraer clima de %s: %s", location.name, exc)
-    return extracted
+            result.failures.append(f"{location.name}: {exc}")
+    return result
 
 
 if __name__ == "__main__":
     logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
     results = extract_all()
-    print(f"Se extrajeron {len(results)} de {len(LOCATIONS)} ubicaciones.")
+    print(f"Se extrajeron {len(results.extracted)} de {len(LOCATIONS)} ubicaciones.")

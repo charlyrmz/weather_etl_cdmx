@@ -56,7 +56,8 @@ def test_missing_database_config_fails_fast(clean_db_env):
 def test_secrets_are_hidden_from_repr(clean_db_env):
     clean_db_env.setenv("DATABASE_URL", "postgresql://u:supersecreta@host/db")
 
-    text = repr(load_settings())
+    loaded = load_settings()
+    text = repr(loaded)
 
     assert "supersecreta" not in text
-    assert "test-key" not in text
+    assert loaded.openweather_api_key not in text
