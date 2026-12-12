@@ -117,7 +117,7 @@ mismo para un proyecto de portafolio. Aqui va el registro:
 
 ### Requisitos
 
-- Python 3.11 o superior
+- Python 3.12 o superior
 - Docker y Docker Compose
 - Una API key gratuita de OpenWeatherMap (https://openweathermap.org/api)
 
