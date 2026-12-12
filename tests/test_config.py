@@ -26,7 +26,7 @@ def clean_db_env(monkeypatch):
 
 
 def test_database_url_wins_over_postgres_vars(clean_db_env):
-    url = "postgresql://u:p@ep-ejemplo.neon.tech/weather?sslmode=require"
+    url = "postgresql://u:p@db.ejemplo.invalid/weather?sslmode=require"
     clean_db_env.setenv("DATABASE_URL", url)
     clean_db_env.setenv("POSTGRES_DB", "otra_base")
 

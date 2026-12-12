@@ -15,13 +15,13 @@ def test_redacts_appid_query_parameter():
 
 
 def test_redacts_credentials_inside_urls():
-    text = "no conecta a postgresql://weather:supersecreta@ep-x.neon.tech/db?sslmode=require"
+    text = "no conecta a postgresql://weather:supersecreta@db.ejemplo.invalid/db?sslmode=require"
 
     result = redact(text)
 
     assert "supersecreta" not in result
     assert "weather:" not in result
-    assert "postgresql://***@ep-x.neon.tech/db" in result
+    assert "postgresql://***@db.ejemplo.invalid/db" in result
 
 
 def test_redacts_libpq_keyword_passwords():
