@@ -29,8 +29,11 @@ CREATE TABLE IF NOT EXISTS weather_readings (
     UNIQUE (location_id, recorded_at)
 );
 
-CREATE INDEX IF NOT EXISTS idx_weather_readings_location_time
-    ON weather_readings (location_id, recorded_at);
+-- No hace falta un indice extra sobre (location_id, recorded_at): el UNIQUE
+-- de arriba ya crea uno identico, que tambien sirve para las consultas.
+-- Una version anterior de este esquema lo creaba; se borra si existe,
+-- porque solo duplicaba el trabajo en cada INSERT.
+DROP INDEX IF EXISTS idx_weather_readings_location_time;
 
 -- Bitacora de ejecuciones: una fila por corrida del pipeline, haya salido
 -- bien o no. Sirve para monitorear la recoleccion programada (cuantas
