@@ -1,0 +1,15 @@
+# Dependabot abre un pull request cuando sale una version nueva de una
+# action o de una dependencia de Python. Asi las versiones fijadas (por SHA
+# y con hash) no se quedan viejas, y cada actualizacion pasa por el CI y
+# por una revision antes de entrar.
+version: 2
+updates:
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: monthly
+
+  - package-ecosystem: pip
+    directory: /
+    schedule:
+      interval: monthly
