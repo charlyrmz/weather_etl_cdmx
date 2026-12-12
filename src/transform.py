@@ -12,8 +12,8 @@ transformacion, asi que se hace explicita en vez de dejarsela a la API.
 
 import logging
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Any, Optional
+from datetime import UTC, datetime
+from typing import Any
 
 from src.locations import Location
 
@@ -27,13 +27,13 @@ class WeatherRecord:
     location_name: str
     municipio: str
     recorded_at: datetime
-    temperature_c: Optional[float]
-    feels_like_c: Optional[float]
-    humidity_pct: Optional[int]
-    pressure_hpa: Optional[int]
-    wind_speed_ms: Optional[float]
-    weather_main: Optional[str]
-    weather_description: Optional[str]
+    temperature_c: float | None
+    feels_like_c: float | None
+    humidity_pct: int | None
+    pressure_hpa: int | None
+    wind_speed_ms: float | None
+    weather_main: str | None
+    weather_description: str | None
 
 
 def _kelvin_to_celsius(kelvin: float) -> float:
@@ -52,7 +52,7 @@ def _safe_get(payload: dict, *keys: str, default: Any = None) -> Any:
     return current
 
 
-def transform_one(location: Location, raw_payload: dict[str, Any]) -> Optional[WeatherRecord]:
+def transform_one(location: Location, raw_payload: dict[str, Any]) -> WeatherRecord | None:
     """Convierte un payload crudo en un WeatherRecord limpio.
 
     Regresa None (en vez de lanzar una excepcion) si falta el dato minimo
@@ -67,7 +67,8 @@ def transform_one(location: Location, raw_payload: dict[str, Any]) -> Optional[W
     if raw_temp_k is None or raw_dt is None:
         logger.warning(
             "Payload de %s sin temperatura o timestamp, se descarta: %s",
-            location.name, raw_payload,
+            location.name,
+            raw_payload,
         )
         return None
 
@@ -79,7 +80,7 @@ def transform_one(location: Location, raw_payload: dict[str, Any]) -> Optional[W
     return WeatherRecord(
         location_name=location.name,
         municipio=location.municipio,
-        recorded_at=datetime.fromtimestamp(raw_dt, tz=timezone.utc),
+        recorded_at=datetime.fromtimestamp(raw_dt, tz=UTC),
         temperature_c=_kelvin_to_celsius(raw_temp_k),
         feels_like_c=_kelvin_to_celsius(raw_feels_like_k) if raw_feels_like_k is not None else None,
         humidity_pct=_safe_get(raw_payload, "main", "humidity"),

@@ -10,7 +10,7 @@ import pytest
 import requests
 
 import src.extract as extract_module
-from src.extract import BASE_URL, extract_all, fetch_current_weather
+from src.extract import BASE_URL, fetch_current_weather
 from src.locations import Location
 
 SAMPLE_LOCATION = Location(

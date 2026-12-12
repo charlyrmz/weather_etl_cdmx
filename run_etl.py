@@ -25,8 +25,7 @@ import logging
 import os
 import sys
 from dataclasses import dataclass
-from datetime import datetime, timezone
-from typing import Optional
+from datetime import UTC, datetime
 
 from src.extract import extract_all
 from src.load import RunRecord, ensure_schema, get_connection, load_records, record_run
@@ -49,7 +48,7 @@ class RunStats:
     transformed: int = 0
     inserted: int = 0
     skipped: int = 0
-    error_message: Optional[str] = None
+    error_message: str | None = None
 
 
 def _execute(conn, stats: RunStats, dry_run: bool) -> int:
@@ -89,7 +88,12 @@ def _execute(conn, stats: RunStats, dry_run: bool) -> int:
 
     logger.info(
         "Resumen: %d/%d extraidas, %d/%d transformadas, %d nuevas, %d duplicadas",
-        stats.extracted, expected, stats.transformed, expected, stats.inserted, stats.skipped,
+        stats.extracted,
+        expected,
+        stats.transformed,
+        expected,
+        stats.inserted,
+        stats.skipped,
     )
     if stats.transformed < expected:
         logger.warning("Corrida parcial: faltaron %d ubicaciones.", expected - stats.transformed)
@@ -98,7 +102,7 @@ def _execute(conn, stats: RunStats, dry_run: bool) -> int:
 
 
 def run(dry_run: bool = False) -> int:
-    started_at = datetime.now(timezone.utc)
+    started_at = datetime.now(UTC)
 
     if dry_run:
         return _execute(None, RunStats(), dry_run=True)
@@ -117,7 +121,7 @@ def run(dry_run: bool = False) -> int:
         exit_code = _execute(conn, stats, dry_run=False)
         run_record = RunRecord(
             started_at=started_at,
-            finished_at=datetime.now(timezone.utc),
+            finished_at=datetime.now(UTC),
             status=STATUS_BY_EXIT_CODE[exit_code],
             # GitHub Actions define GITHUB_EVENT_NAME (schedule,
             # workflow_dispatch...); fuera de Actions, la corrida es local.
@@ -142,15 +146,18 @@ def run(dry_run: bool = False) -> int:
         conn.close()
 
 
-def main(argv: Optional[list[str]] = None) -> int:
+def main(argv: list[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Pipeline ETL de clima de la CDMX.")
     parser.add_argument(
-        "--dry-run", action="store_true",
+        "--dry-run",
+        action="store_true",
         help="extrae y transforma, pero no toca la base",
     )
     args = parser.parse_args(argv)
 
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s")
+    logging.basicConfig(
+        level=logging.INFO, format="%(asctime)s %(levelname)s %(name)s: %(message)s"
+    )
     return run(dry_run=args.dry_run)
 
 

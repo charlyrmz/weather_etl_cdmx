@@ -5,7 +5,7 @@ se prueba), para que la prueba detecte de verdad un error en la formula
 de conversion, no solo confirme que la funcion concuerda con si misma.
 """
 
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 
 from src.locations import Location
 from src.transform import WeatherRecord, transform_all, transform_one
@@ -36,7 +36,7 @@ def test_transform_one_converts_kelvin_to_celsius():
 def test_transform_one_parses_timestamp_as_utc():
     record = transform_one(LOCATION, FULL_PAYLOAD)
 
-    assert record.recorded_at == datetime(2023, 11, 14, 22, 13, 20, tzinfo=timezone.utc)
+    assert record.recorded_at == datetime(2023, 11, 14, 22, 13, 20, tzinfo=UTC)
 
 
 def test_transform_one_keeps_location_and_normalizes_description():

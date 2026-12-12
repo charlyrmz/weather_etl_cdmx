@@ -57,7 +57,9 @@ def fetch_current_weather(location: Location) -> dict[str, Any]:
             response = requests.get(BASE_URL, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
         except requests.exceptions.RequestException as exc:
             last_error = _redact(f"{type(exc).__name__}: {exc}")
-            logger.warning("Intento %s/%s fallo para %s: %s", attempt, MAX_RETRIES, location.name, last_error)
+            logger.warning(
+                "Intento %s/%s fallo para %s: %s", attempt, MAX_RETRIES, location.name, last_error
+            )
             time.sleep(RETRY_BACKOFF_SECONDS * attempt)
             continue
 
@@ -79,7 +81,9 @@ def fetch_current_weather(location: Location) -> dict[str, Any]:
         if response.status_code == 429:
             logger.warning(
                 "Limite de tasa alcanzado (429) en intento %s/%s para %s",
-                attempt, MAX_RETRIES, location.name,
+                attempt,
+                MAX_RETRIES,
+                location.name,
             )
             time.sleep(RETRY_BACKOFF_SECONDS * attempt)
             continue

@@ -18,7 +18,6 @@ import logging
 from dataclasses import asdict, dataclass
 from datetime import datetime
 from pathlib import Path
-from typing import Optional
 
 import psycopg2
 from psycopg2.extensions import connection as PgConnection
@@ -76,6 +75,7 @@ INSERT_RUN_SQL = """
 @dataclass(frozen=True)
 class RunRecord:
     """Una fila de pipeline_runs: el resumen de una corrida."""
+
     started_at: datetime
     finished_at: datetime
     status: str  # ok, partial o failed
@@ -85,7 +85,7 @@ class RunRecord:
     transformed: int
     inserted: int
     skipped: int
-    error_message: Optional[str] = None
+    error_message: str | None = None
 
 
 @dataclass(frozen=True)
@@ -144,11 +144,19 @@ def insert_readings(
             # pasa, es un bug en el codigo, no un dato malo, asi que se falla
             # en voz alta en lugar de descartar la lectura en silencio.
             raise ValueError(f"Ubicacion desconocida en la carga: {key}")
-        rows.append((
-            location_ids[key], r.recorded_at, r.temperature_c, r.feels_like_c,
-            r.humidity_pct, r.pressure_hpa, r.wind_speed_ms,
-            r.weather_main, r.weather_description,
-        ))
+        rows.append(
+            (
+                location_ids[key],
+                r.recorded_at,
+                r.temperature_c,
+                r.feels_like_c,
+                r.humidity_pct,
+                r.pressure_hpa,
+                r.wind_speed_ms,
+                r.weather_main,
+                r.weather_description,
+            )
+        )
 
     with conn.cursor() as cur:
         inserted = execute_values(cur, INSERT_READINGS_SQL, rows, fetch=True)
@@ -173,6 +181,7 @@ def load_records(
     result = LoadResult(inserted=inserted, skipped=len(records) - inserted)
     logger.info(
         "Carga completa: %d lecturas nuevas, %d duplicadas omitidas",
-        result.inserted, result.skipped,
+        result.inserted,
+        result.skipped,
     )
     return result

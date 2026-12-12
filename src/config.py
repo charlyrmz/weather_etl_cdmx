@@ -21,7 +21,7 @@ load_dotenv()
 def _get_required(var_name: str) -> str:
     value = os.getenv(var_name)
     if not value:
-        raise EnvironmentError(
+        raise OSError(
             f"Falta la variable de entorno '{var_name}'. "
             "Revisa tu archivo .env (puedes basarte en .env.example)."
         )

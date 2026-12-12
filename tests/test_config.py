@@ -7,7 +7,13 @@ import pytest
 
 from src.config import load_settings
 
-POSTGRES_VARS = ["POSTGRES_HOST", "POSTGRES_PORT", "POSTGRES_DB", "POSTGRES_USER", "POSTGRES_PASSWORD"]
+POSTGRES_VARS = [
+    "POSTGRES_HOST",
+    "POSTGRES_PORT",
+    "POSTGRES_DB",
+    "POSTGRES_USER",
+    "POSTGRES_PASSWORD",
+]
 
 
 @pytest.fixture

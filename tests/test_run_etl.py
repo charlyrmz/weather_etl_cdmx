@@ -111,9 +111,7 @@ def test_record_discarded_by_transform_counts_as_partial(monkeypatch, db):
 
 
 def test_all_records_discarded_fails_without_loading(monkeypatch, db):
-    monkeypatch.setattr(
-        run_etl, "extract_all", lambda: _extracted(payload_fn=lambda: {"main": {}})
-    )
+    monkeypatch.setattr(run_etl, "extract_all", lambda: _extracted(payload_fn=lambda: {"main": {}}))
 
     assert run_etl.run() == run_etl.EXIT_FAILURE
     assert db["loads"] == []

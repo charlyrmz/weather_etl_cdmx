@@ -16,7 +16,7 @@ en vez de fallar, para que la suite unitaria siga corriendo sin Docker. En CI
 
 import os
 import uuid
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import psycopg2
@@ -35,7 +35,7 @@ CENTRO = Location("Centro Historico", "Cuauhtemoc, CDMX", 19.43260, -99.13320)
 TLALPAN = Location("Tlalpan Centro", "Tlalpan, CDMX", 19.26470, -99.16560)
 LOCATIONS = [CENTRO, TLALPAN]
 
-RECORDED_AT = datetime(2026, 11, 21, 22, 33, 52, tzinfo=timezone.utc)
+RECORDED_AT = datetime(2026, 11, 21, 22, 33, 52, tzinfo=UTC)
 
 
 def _record(location: Location, **overrides) -> WeatherRecord:
@@ -134,7 +134,7 @@ def test_load_is_idempotent(conn):
 
 def test_new_measurement_for_same_location_is_inserted(conn):
     load_records(conn, [_record(CENTRO)], LOCATIONS)
-    later = datetime(2026, 11, 21, 23, 33, 52, tzinfo=timezone.utc)
+    later = datetime(2026, 11, 21, 23, 33, 52, tzinfo=UTC)
 
     result = load_records(conn, [_record(CENTRO, recorded_at=later)], LOCATIONS)
 
@@ -208,18 +208,21 @@ def test_record_run_is_saved_even_after_a_failed_load(conn):
     with pytest.raises(ValueError):
         load_records(conn, [_record(unknown)], LOCATIONS)
 
-    record_run(conn, RunRecord(
-        started_at=RECORDED_AT,
-        finished_at=RECORDED_AT,
-        status="failed",
-        triggered_by="local",
-        locations_expected=5,
-        extracted=1,
-        transformed=1,
-        inserted=0,
-        skipped=0,
-        error_message="Carga: ValueError",
-    ))
+    record_run(
+        conn,
+        RunRecord(
+            started_at=RECORDED_AT,
+            finished_at=RECORDED_AT,
+            status="failed",
+            triggered_by="local",
+            locations_expected=5,
+            extracted=1,
+            transformed=1,
+            inserted=0,
+            skipped=0,
+            error_message="Carga: ValueError",
+        ),
+    )
 
     with conn.cursor() as cur:
         cur.execute("SELECT status, error_message FROM pipeline_runs")
