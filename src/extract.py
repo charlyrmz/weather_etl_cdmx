@@ -9,6 +9,7 @@ ejemplo sin depender de la API real cada vez.
 """
 
 import logging
+import re
 import time
 from typing import Any
 
@@ -23,6 +24,15 @@ BASE_URL = "https://api.openweathermap.org/data/2.5/weather"
 REQUEST_TIMEOUT_SECONDS = 10
 MAX_RETRIES = 3
 RETRY_BACKOFF_SECONDS = 2
+
+# requests incluye la URL completa (con ?appid=<key>) en sus mensajes de
+# error. Todo texto de error que vaya a un log o a una excepcion pasa
+# primero por _redact, para que la key nunca quede escrita en ningun lado.
+_API_KEY_PATTERN = re.compile(r"(appid=)[^&\s'\"]+")
+
+
+def _redact(text: str) -> str:
+    return _API_KEY_PATTERN.sub(r"\1***", text)
 
 
 def fetch_current_weather(location: Location) -> dict[str, Any]:
@@ -41,13 +51,13 @@ def fetch_current_weather(location: Location) -> dict[str, Any]:
         # practicar esa transformacion en vez de dejarsela a la API.
     }
 
-    last_error: Exception | None = None
+    last_error: str | None = None
     for attempt in range(1, MAX_RETRIES + 1):
         try:
             response = requests.get(BASE_URL, params=params, timeout=REQUEST_TIMEOUT_SECONDS)
         except requests.exceptions.RequestException as exc:
-            last_error = exc
-            logger.warning("Intento %s/%s fallo para %s: %s", attempt, MAX_RETRIES, location.name, exc)
+            last_error = _redact(f"{type(exc).__name__}: {exc}")
+            logger.warning("Intento %s/%s fallo para %s: %s", attempt, MAX_RETRIES, location.name, last_error)
             time.sleep(RETRY_BACKOFF_SECONDS * attempt)
             continue
 
@@ -75,12 +85,15 @@ def fetch_current_weather(location: Location) -> dict[str, Any]:
             continue
 
         # Otros codigos, casi siempre 5xx del lado del proveedor: reintentar
-        last_error = RuntimeError(f"OpenWeatherMap respondio {response.status_code}: {response.text}")
+        last_error = _redact(f"OpenWeatherMap respondio {response.status_code}: {response.text}")
         time.sleep(RETRY_BACKOFF_SECONDS * attempt)
 
+    # "from None" a proposito: encadenar la excepcion original de requests
+    # haria que un traceback imprimiera su mensaje completo, con la key.
     raise RuntimeError(
-        f"No se pudo obtener clima para {location.name} tras {MAX_RETRIES} intentos."
-    ) from last_error
+        f"No se pudo obtener clima para {location.name} tras {MAX_RETRIES} intentos. "
+        f"Ultimo error: {last_error}"
+    ) from None
 
 
 def extract_all() -> list[dict[str, Any]]:

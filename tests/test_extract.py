@@ -7,6 +7,7 @@ real ni de tu conexion a internet, y son deterministas.
 """
 
 import pytest
+import requests
 
 import src.extract as extract_module
 from src.extract import BASE_URL, extract_all, fetch_current_weather
@@ -89,3 +90,25 @@ def test_extract_all_continues_after_one_failure(requests_mock, monkeypatch):
     assert len(results) == 1
     assert results[0]["location"] == SAMPLE_LOCATION
     assert results[0]["raw_payload"]["main"]["temp"] == 22.5
+
+
+def test_network_error_never_leaks_api_key(requests_mock, caplog):
+    # requests incluye la URL completa en sus mensajes de error, y la URL
+    # lleva ?appid=<key>. Este es el mensaje real que produce una conexion
+    # rechazada (copiado de una prueba manual, con una key falsa).
+    leaky_message = (
+        "HTTPSConnectionPool(host='api.openweathermap.org', port=443): Max retries "
+        "exceeded with url: /data/2.5/weather?lat=19.4326&lon=-99.1332&appid=test-key"
+    )
+    requests_mock.get(BASE_URL, exc=requests.exceptions.ConnectionError(leaky_message))
+
+    with pytest.raises(RuntimeError) as exc_info:
+        fetch_current_weather(SAMPLE_LOCATION)
+
+    error = exc_info.value
+    assert "test-key" not in caplog.text
+    assert "test-key" not in str(error)
+    # La excepcion original (que si trae la key) no debe quedar encadenada:
+    # un traceback la imprimiria completa.
+    assert error.__cause__ is None
+    assert error.__suppress_context__
