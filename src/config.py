@@ -10,9 +10,10 @@ cuando ya gastaste tiempo y llamadas a la API).
 """
 
 import os
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 
 from dotenv import load_dotenv
+from psycopg2.extensions import make_dsn
 
 load_dotenv()
 
@@ -29,12 +30,38 @@ def _get_required(var_name: str) -> str:
 
 @dataclass(frozen=True)
 class Settings:
-    openweather_api_key: str
-    postgres_host: str
-    postgres_port: int
-    postgres_db: str
-    postgres_user: str
-    postgres_password: str
+    # repr=False en los campos con secretos: si alguien hace print(settings)
+    # o un traceback muestra el objeto, la key y la contrasena no aparecen.
+    openweather_api_key: str = field(repr=False)
+    # Cadena de conexion lista para psycopg2.connect(). Puede ser una URL
+    # (postgresql://usuario:pass@host/db?sslmode=require) o el formato de
+    # palabras clave de libpq (host=... dbname=...).
+    database_dsn: str = field(repr=False)
+
+
+def _build_database_dsn() -> str:
+    """Hay dos formas de configurar la base, para dos entornos distintos:
+
+    - DATABASE_URL: una sola variable, que es como la entregan los
+      proveedores en la nube (Neon, Supabase, Heroku). Ahi viene incluido
+      sslmode=require, obligatorio en esos servicios.
+    - POSTGRES_*: variables sueltas, para el contenedor local de Docker
+      Compose, que las necesita por separado para crear la base.
+
+    Si DATABASE_URL existe, gana; si no, se arma la conexion con POSTGRES_*.
+    """
+    url = os.getenv("DATABASE_URL")
+    if url:
+        return url
+    # make_dsn escapa correctamente valores con espacios o comillas (por
+    # ejemplo, una contrasena), algo que un f-string no haria.
+    return make_dsn(
+        host=os.getenv("POSTGRES_HOST", "localhost"),
+        port=os.getenv("POSTGRES_PORT", "5432"),
+        dbname=_get_required("POSTGRES_DB"),
+        user=_get_required("POSTGRES_USER"),
+        password=_get_required("POSTGRES_PASSWORD"),
+    )
 
 
 def load_settings() -> Settings:
@@ -42,11 +69,7 @@ def load_settings() -> Settings:
     global de abajo para que sea facil probarla con valores simulados."""
     return Settings(
         openweather_api_key=_get_required("OPENWEATHER_API_KEY"),
-        postgres_host=os.getenv("POSTGRES_HOST", "localhost"),
-        postgres_port=int(os.getenv("POSTGRES_PORT", "5432")),
-        postgres_db=_get_required("POSTGRES_DB"),
-        postgres_user=_get_required("POSTGRES_USER"),
-        postgres_password=_get_required("POSTGRES_PASSWORD"),
+        database_dsn=_build_database_dsn(),
     )
 
 

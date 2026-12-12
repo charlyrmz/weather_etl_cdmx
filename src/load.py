@@ -64,13 +64,7 @@ class LoadResult:
 
 
 def get_connection(cfg: Settings = settings) -> PgConnection:
-    return psycopg2.connect(
-        host=cfg.postgres_host,
-        port=cfg.postgres_port,
-        dbname=cfg.postgres_db,
-        user=cfg.postgres_user,
-        password=cfg.postgres_password,
-    )
+    return psycopg2.connect(cfg.database_dsn)
 
 
 def upsert_locations(conn: PgConnection, locations: list[Location]) -> dict[LocationKey, int]:
