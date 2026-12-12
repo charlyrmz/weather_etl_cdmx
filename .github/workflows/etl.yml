@@ -10,6 +10,8 @@ on:
     # Minuto 17 de cada hora, en UTC. Se evita el minuto 0 a proposito:
     # GitHub reconoce que en la hora en punto hay tanta demanda que las
     # corridas programadas se retrasan o incluso se descartan.
+    # Ojo: en un repo publico, GitHub desactiva los workflows programados
+    # tras 60 dias sin actividad en el repositorio.
     - cron: "17 * * * *"
   # Permite lanzarlo a mano desde la pestana Actions (util para probar).
   workflow_dispatch:
