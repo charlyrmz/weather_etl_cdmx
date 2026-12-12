@@ -23,7 +23,7 @@ import psycopg2
 import pytest
 from dotenv import dotenv_values
 
-from src.load import load_records, upsert_locations
+from src.load import RunRecord, ensure_schema, load_records, record_run, upsert_locations
 from src.locations import Location
 from src.transform import WeatherRecord
 
@@ -190,3 +190,44 @@ def test_load_with_no_records_only_registers_locations(conn):
 
     assert (result.inserted, result.skipped) == (0, 0)
     assert _count(conn, "locations") == 2
+
+
+def test_ensure_schema_is_idempotent(conn):
+    # El fixture ya aplico el esquema una vez; aplicarlo de nuevo (como hace
+    # cada corrida) no debe fallar ni borrar datos.
+    load_records(conn, [_record(CENTRO)], LOCATIONS)
+
+    ensure_schema(conn)
+    ensure_schema(conn)
+
+    assert _count(conn, "weather_readings") == 1
+
+
+def test_record_run_is_saved_even_after_a_failed_load(conn):
+    unknown = Location("Ciudad Inventada", "Ninguno", 0.0, 0.0)
+    with pytest.raises(ValueError):
+        load_records(conn, [_record(unknown)], LOCATIONS)
+
+    record_run(conn, RunRecord(
+        started_at=RECORDED_AT,
+        finished_at=RECORDED_AT,
+        status="failed",
+        triggered_by="local",
+        locations_expected=5,
+        extracted=1,
+        transformed=1,
+        inserted=0,
+        skipped=0,
+        error_message="Carga: ValueError",
+    ))
+
+    with conn.cursor() as cur:
+        cur.execute("SELECT status, error_message FROM pipeline_runs")
+        assert cur.fetchall() == [("failed", "Carga: ValueError")]
+
+
+def test_pipeline_runs_rejects_unknown_status(conn):
+    bad = RunRecord(RECORDED_AT, RECORDED_AT, "kinda-ok", "local", 5, 5, 5, 5, 0)
+
+    with pytest.raises(psycopg2.errors.CheckViolation):
+        record_run(conn, bad)

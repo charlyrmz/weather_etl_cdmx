@@ -31,3 +31,20 @@ CREATE TABLE IF NOT EXISTS weather_readings (
 
 CREATE INDEX IF NOT EXISTS idx_weather_readings_location_time
     ON weather_readings (location_id, recorded_at);
+
+-- Bitacora de ejecuciones: una fila por corrida del pipeline, haya salido
+-- bien o no. Sirve para monitorear la recoleccion programada (cuantas
+-- corridas fallaron, cuantas horas se saltaron) con SQL, sin leer logs.
+CREATE TABLE IF NOT EXISTS pipeline_runs (
+    run_id              SERIAL PRIMARY KEY,
+    started_at          TIMESTAMPTZ NOT NULL,
+    finished_at         TIMESTAMPTZ NOT NULL,
+    status              VARCHAR(10) NOT NULL CHECK (status IN ('ok', 'partial', 'failed')),
+    triggered_by        VARCHAR(30) NOT NULL,  -- schedule, workflow_dispatch, local...
+    locations_expected  SMALLINT NOT NULL,
+    extracted           SMALLINT NOT NULL,
+    transformed         SMALLINT NOT NULL,
+    inserted            SMALLINT NOT NULL,
+    skipped             SMALLINT NOT NULL,
+    error_message       TEXT
+);

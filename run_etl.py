@@ -3,28 +3,33 @@ Orquestador del pipeline: extraccion -> transformacion -> carga.
 
 Uso:
     python run_etl.py            # corrida completa
-    python run_etl.py --dry-run  # extrae y transforma, pero no escribe en la base
+    python run_etl.py --dry-run  # extrae y transforma, pero no toca la base
 
 Codigos de salida (lo que lee un cron, un scheduler o GitHub Actions para
 saber si la corrida salio bien, sin tener que interpretar los logs):
 
     0  todas las ubicaciones se extrajeron, transformaron y cargaron
-    1  fallo total: no se extrajo nada, o la carga lanzo un error
+    1  fallo total: no hay base, no se extrajo nada, o la carga lanzo un error
     2  fallo parcial: se cargo lo que se pudo, pero falto alguna ubicacion
 
 Por que importa distinguirlos: si el script terminara con 0 aunque la API
 haya rechazado la key en las 5 ubicaciones, una corrida programada fallaria
 en silencio todos los dias y nadie se enteraria hasta revisar la base.
+
+Ademas, cada corrida (no en --dry-run) deja una fila en pipeline_runs, para
+poder medir con SQL cuantas corridas fallaron o se saltaron.
 """
 
 import argparse
 import logging
+import os
 import sys
-import time
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from typing import Optional
 
 from src.extract import extract_all
-from src.load import load
+from src.load import RunRecord, ensure_schema, get_connection, load_records, record_run
 from src.locations import LOCATIONS
 from src.transform import transform_all
 
@@ -34,19 +39,36 @@ EXIT_OK = 0
 EXIT_FAILURE = 1
 EXIT_PARTIAL = 2
 
+STATUS_BY_EXIT_CODE = {EXIT_OK: "ok", EXIT_PARTIAL: "partial", EXIT_FAILURE: "failed"}
+MAX_ERROR_MESSAGE_LENGTH = 500
 
-def run(dry_run: bool = False) -> int:
-    started = time.perf_counter()
+
+@dataclass
+class RunStats:
+    extracted: int = 0
+    transformed: int = 0
+    inserted: int = 0
+    skipped: int = 0
+    error_message: Optional[str] = None
+
+
+def _execute(conn, stats: RunStats, dry_run: bool) -> int:
+    """Extrae, transforma y (si no es dry-run) carga. Llena `stats` sobre la
+    marcha, para que quede registrado hasta donde llego aunque falle."""
     expected = len(LOCATIONS)
 
     extracted = extract_all()
+    stats.extracted = len(extracted)
     if not extracted:
-        logger.error("No se extrajo ninguna ubicacion. Se aborta sin tocar la base.")
+        stats.error_message = "No se extrajo ninguna ubicacion."
+        logger.error("%s Se aborta sin cargar nada.", stats.error_message)
         return EXIT_FAILURE
 
     records = transform_all(extracted)
+    stats.transformed = len(records)
     if not records:
-        logger.error("Ningun registro paso la transformacion. Se aborta sin tocar la base.")
+        stats.error_message = "Ningun registro paso la transformacion."
+        logger.error("%s Se aborta sin cargar nada.", stats.error_message)
         return EXIT_FAILURE
 
     if dry_run:
@@ -55,32 +77,76 @@ def run(dry_run: bool = False) -> int:
         logger.info("[dry-run] %d registros listos; no se escribio nada en la base.", len(records))
     else:
         try:
-            result = load(records)
-        except Exception:
+            result = load_records(conn, records)
+        except Exception as exc:
             # Se atrapa todo a proposito, solo en este nivel: es el borde del
             # programa, y aqui lo unico que se hace es registrar el error con
             # su traceback y convertirlo en un codigo de salida.
             logger.exception("La carga fallo; la transaccion se revirtio.")
+            stats.error_message = f"Carga: {type(exc).__name__}: {exc}"
             return EXIT_FAILURE
-        logger.info("Lecturas nuevas: %d, duplicadas omitidas: %d", result.inserted, result.skipped)
+        stats.inserted, stats.skipped = result.inserted, result.skipped
 
-    elapsed = time.perf_counter() - started
     logger.info(
-        "Resumen: %d/%d extraidas, %d/%d transformadas, %.1f s",
-        len(extracted), expected, len(records), expected, elapsed,
+        "Resumen: %d/%d extraidas, %d/%d transformadas, %d nuevas, %d duplicadas",
+        stats.extracted, expected, stats.transformed, expected, stats.inserted, stats.skipped,
     )
-
-    if len(records) < expected:
-        logger.warning("Corrida parcial: faltaron %d ubicaciones.", expected - len(records))
+    if stats.transformed < expected:
+        logger.warning("Corrida parcial: faltaron %d ubicaciones.", expected - stats.transformed)
         return EXIT_PARTIAL
     return EXIT_OK
+
+
+def run(dry_run: bool = False) -> int:
+    started_at = datetime.now(timezone.utc)
+
+    if dry_run:
+        return _execute(None, RunStats(), dry_run=True)
+
+    # La base se prepara ANTES de llamar a la API: si no hay base, no tiene
+    # caso gastar llamadas que no se van a poder guardar (fail fast).
+    try:
+        conn = get_connection()
+        ensure_schema(conn)
+    except Exception:
+        logger.exception("No se pudo conectar o preparar la base; no se llamo a la API.")
+        return EXIT_FAILURE
+
+    stats = RunStats()
+    try:
+        exit_code = _execute(conn, stats, dry_run=False)
+        run_record = RunRecord(
+            started_at=started_at,
+            finished_at=datetime.now(timezone.utc),
+            status=STATUS_BY_EXIT_CODE[exit_code],
+            # GitHub Actions define GITHUB_EVENT_NAME (schedule,
+            # workflow_dispatch...); fuera de Actions, la corrida es local.
+            triggered_by=os.getenv("GITHUB_EVENT_NAME", "local"),
+            locations_expected=len(LOCATIONS),
+            extracted=stats.extracted,
+            transformed=stats.transformed,
+            inserted=stats.inserted,
+            skipped=stats.skipped,
+            error_message=(stats.error_message or "")[:MAX_ERROR_MESSAGE_LENGTH] or None,
+        )
+        try:
+            record_run(conn, run_record)
+        except Exception:
+            # No registrar la bitacora no debe ocultar el resultado real de
+            # la corrida, pero si convertirla en fallo: sin bitacora no hay
+            # forma de monitorear la recoleccion.
+            logger.exception("No se pudo registrar la corrida en pipeline_runs.")
+            return EXIT_FAILURE
+        return exit_code
+    finally:
+        conn.close()
 
 
 def main(argv: Optional[list[str]] = None) -> int:
     parser = argparse.ArgumentParser(description="Pipeline ETL de clima de la CDMX.")
     parser.add_argument(
         "--dry-run", action="store_true",
-        help="extrae y transforma, pero no escribe en la base",
+        help="extrae y transforma, pero no toca la base",
     )
     args = parser.parse_args(argv)
 

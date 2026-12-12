@@ -15,7 +15,10 @@ una carga a medias en la base.
 """
 
 import logging
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass
+from datetime import datetime
+from pathlib import Path
+from typing import Optional
 
 import psycopg2
 from psycopg2.extensions import connection as PgConnection
@@ -26,6 +29,8 @@ from src.locations import LOCATIONS, Location
 from src.transform import WeatherRecord
 
 logger = logging.getLogger(__name__)
+
+SCHEMA_PATH = Path(__file__).resolve().parent.parent / "sql" / "schema.sql"
 
 LocationKey = tuple[str, str]  # (name, municipio), la llave natural de locations
 
@@ -57,6 +62,32 @@ INSERT_READINGS_SQL = """
 """
 
 
+INSERT_RUN_SQL = """
+    INSERT INTO pipeline_runs (
+        started_at, finished_at, status, triggered_by, locations_expected,
+        extracted, transformed, inserted, skipped, error_message
+    )
+    VALUES (%(started_at)s, %(finished_at)s, %(status)s, %(triggered_by)s,
+            %(locations_expected)s, %(extracted)s, %(transformed)s,
+            %(inserted)s, %(skipped)s, %(error_message)s)
+"""
+
+
+@dataclass(frozen=True)
+class RunRecord:
+    """Una fila de pipeline_runs: el resumen de una corrida."""
+    started_at: datetime
+    finished_at: datetime
+    status: str  # ok, partial o failed
+    triggered_by: str
+    locations_expected: int
+    extracted: int
+    transformed: int
+    inserted: int
+    skipped: int
+    error_message: Optional[str] = None
+
+
 @dataclass(frozen=True)
 class LoadResult:
     inserted: int
@@ -65,6 +96,27 @@ class LoadResult:
 
 def get_connection(cfg: Settings = settings) -> PgConnection:
     return psycopg2.connect(cfg.database_dsn)
+
+
+def ensure_schema(conn: PgConnection) -> None:
+    """Aplica sql/schema.sql. Es seguro correrlo en cada ejecucion porque
+    todo el script usa IF NOT EXISTS: si las tablas ya existen, no hace nada.
+
+    En local, Docker crea el esquema la primera vez que arranca el
+    contenedor; en la nube no hay nada equivalente, asi que el pipeline se
+    encarga de crearlo. Si el esquema algun dia necesita cambios sobre
+    tablas con datos (renombrar o cambiar columnas), esto ya no alcanza y
+    tocaria usar migraciones versionadas (por ejemplo, con Alembic).
+    """
+    with conn, conn.cursor() as cur:
+        cur.execute(SCHEMA_PATH.read_text(encoding="utf-8"))
+
+
+def record_run(conn: PgConnection, run: RunRecord) -> None:
+    """Guarda el resumen de la corrida en su propia transaccion, separada de
+    la carga: asi queda registrada incluso si la carga fallo y se revirtio."""
+    with conn, conn.cursor() as cur:
+        cur.execute(INSERT_RUN_SQL, asdict(run))
 
 
 def upsert_locations(conn: PgConnection, locations: list[Location]) -> dict[LocationKey, int]:
@@ -124,20 +176,3 @@ def load_records(
         result.inserted, result.skipped,
     )
     return result
-
-
-def load(records: list[WeatherRecord]) -> LoadResult:
-    """Punto de entrada para el orquestador: abre la conexion, carga y la cierra."""
-    conn = get_connection()
-    try:
-        return load_records(conn, records)
-    finally:
-        conn.close()
-
-
-if __name__ == "__main__":
-    from src.extract import extract_all
-    from src.transform import transform_all
-
-    logging.basicConfig(level=logging.INFO, format="%(asctime)s %(levelname)s %(message)s")
-    print(load(transform_all(extract_all())))
