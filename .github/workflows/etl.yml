@@ -1,0 +1,53 @@
+# Corrida programada del pipeline: cada hora extrae el clima de las 5 zonas
+# y lo carga en el PostgreSQL en la nube.
+#
+# Necesita dos secrets del repositorio (Settings > Secrets and variables >
+# Actions): OPENWEATHER_API_KEY y DATABASE_URL (con sslmode=require).
+name: ETL programado
+
+on:
+  schedule:
+    # Minuto 17 de cada hora, en UTC. Se evita el minuto 0 a proposito:
+    # GitHub reconoce que en la hora en punto hay tanta demanda que las
+    # corridas programadas se retrasan o incluso se descartan.
+    - cron: "17 * * * *"
+  # Permite lanzarlo a mano desde la pestana Actions (util para probar).
+  workflow_dispatch:
+
+# Minimo privilegio: el job solo necesita leer el codigo.
+permissions:
+  contents: read
+
+# Si una corrida se atora, la siguiente espera en vez de encimarse: dos
+# cargas simultaneas competirian por las mismas filas.
+concurrency:
+  group: etl
+  cancel-in-progress: false
+
+jobs:
+  etl:
+    runs-on: ubuntu-latest
+    # Una corrida normal tarda segundos; si pasa de 10 minutos, algo se
+    # colgo y es mejor cortarla que gastar minutos de Actions.
+    timeout-minutes: 10
+
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-python@v7
+        with:
+          python-version: "3.15"
+          cache: pip
+          cache-dependency-path: requirements.txt
+
+      # Solo dependencias del pipeline: pytest y ruff no hacen falta aqui.
+      - name: Instalar dependencias
+        run: pip install -r requirements.txt
+
+      - name: Correr el pipeline
+        # Codigo de salida 1 (fallo) o 2 (corrida parcial) marcan el job en
+        # rojo, y GitHub avisa por correo: nadie tiene que revisar logs.
+        run: python run_etl.py
+        env:
+          OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
+          DATABASE_URL: ${{ secrets.DATABASE_URL }}
