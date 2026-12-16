@@ -1,0 +1,22 @@
+# Archivos que NO deben entrar al contexto de build de Docker. Sin esto,
+# `COPY` o un cambio futuro al Dockerfile podria meter .env.neon (con la
+# URL real de la base) dentro de la imagen, y la imagen se sube a un registro.
+
+# Secretos y archivos locales
+.env*
+local/
+
+# Entorno virtual, control de versiones y CI
+.venv/
+.git/
+.github/
+
+# No se necesitan para correr el ETL
+tests/
+docs/
+*.log
+
+# Caches
+__pycache__/
+.pytest_cache/
+.ruff_cache/
