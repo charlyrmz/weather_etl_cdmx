@@ -56,6 +56,7 @@ def db(monkeypatch):
     monkeypatch.setattr(run_etl, "load_records", _load_records)
     monkeypatch.setattr(run_etl, "record_run", lambda _conn, run: state["runs"].append(run))
     monkeypatch.delenv("GITHUB_EVENT_NAME", raising=False)
+    monkeypatch.delenv("ETL_TRIGGER", raising=False)
     return state
 
 
@@ -81,6 +82,28 @@ def test_triggered_by_comes_from_github_actions(monkeypatch, db):
     run_etl.run()
 
     assert db["runs"][0].triggered_by == "schedule"
+
+
+def test_triggered_by_prefers_etl_trigger(monkeypatch, db):
+    # En Cloud Run no existe GITHUB_EVENT_NAME, pero si ambas estan
+    # definidas, ETL_TRIGGER (la variable propia del pipeline) gana.
+    monkeypatch.setattr(run_etl, "extract_all", lambda: _extracted())
+    monkeypatch.setenv("GITHUB_EVENT_NAME", "schedule")
+    monkeypatch.setenv("ETL_TRIGGER", "cloud_scheduler")
+
+    run_etl.run()
+
+    assert db["runs"][0].triggered_by == "cloud_scheduler"
+
+
+def test_empty_etl_trigger_falls_back(monkeypatch, db):
+    # Una variable definida pero vacia no informa nada: se ignora.
+    monkeypatch.setattr(run_etl, "extract_all", lambda: _extracted())
+    monkeypatch.setenv("ETL_TRIGGER", "")
+
+    run_etl.run()
+
+    assert db["runs"][0].triggered_by == "local"
 
 
 def test_nothing_extracted_fails_and_is_recorded(monkeypatch, db):

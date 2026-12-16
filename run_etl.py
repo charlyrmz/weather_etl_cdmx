@@ -43,6 +43,20 @@ STATUS_BY_EXIT_CODE = {EXIT_OK: "ok", EXIT_PARTIAL: "partial", EXIT_FAILURE: "fa
 MAX_ERROR_MESSAGE_LENGTH = 500
 
 
+def _triggered_by() -> str:
+    """Quien lanzo la corrida, para la columna triggered_by de pipeline_runs.
+
+    - ETL_TRIGGER: variable propia del pipeline. El Cloud Run Job la define
+      como 'cloud_scheduler' (o 'manual' en una ejecucion a mano).
+    - GITHUB_EVENT_NAME: la define GitHub Actions (schedule, workflow_dispatch).
+    - Si no hay ninguna, la corrida es local.
+
+    Se usa `or` y no el default de os.getenv para que una variable definida
+    pero vacia tambien caiga a la siguiente opcion.
+    """
+    return os.getenv("ETL_TRIGGER") or os.getenv("GITHUB_EVENT_NAME") or "local"
+
+
 @dataclass
 class RunStats:
     extracted: int = 0
@@ -157,9 +171,7 @@ def run(dry_run: bool = False) -> int:
             started_at=started_at,
             finished_at=datetime.now(UTC),
             status=STATUS_BY_EXIT_CODE[exit_code],
-            # GitHub Actions define GITHUB_EVENT_NAME (schedule,
-            # workflow_dispatch...); fuera de Actions, la corrida es local.
-            triggered_by=os.getenv("GITHUB_EVENT_NAME", "local"),
+            triggered_by=_triggered_by(),
             locations_expected=len(LOCATIONS),
             extracted=stats.extracted,
             transformed=stats.transformed,
