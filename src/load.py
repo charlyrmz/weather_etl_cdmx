@@ -31,6 +31,8 @@ logger = logging.getLogger(__name__)
 
 SCHEMA_PATH = Path(__file__).resolve().parent.parent / "sql" / "schema.sql"
 
+CONNECT_TIMEOUT_SECONDS = 10
+
 LocationKey = tuple[str, str]  # (name, municipio), la llave natural de locations
 
 # DO UPDATE en vez de DO NOTHING a proposito: con DO NOTHING, RETURNING no
@@ -95,7 +97,11 @@ class LoadResult:
 
 
 def get_connection(cfg: Settings = settings) -> PgConnection:
-    return psycopg2.connect(cfg.database_dsn)
+    # Sin connect_timeout, libpq espera lo que tarde el sistema operativo en
+    # rendirse (minutos) si el host no responde. En Cloud Run eso consumiria
+    # el timeout de 5 min del job, que mataria el proceso antes de registrar
+    # la corrida en pipeline_runs. 10 s alcanza para que Neon despierte.
+    return psycopg2.connect(cfg.database_dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS)
 
 
 def ensure_schema(conn: PgConnection) -> None:
