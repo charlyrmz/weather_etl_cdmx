@@ -27,7 +27,9 @@ jobs:
       - name: Revisar formato (ruff format)
         run: ruff format --check .
       - name: Revisar scripts de despliegue (shellcheck)
-        run: shellcheck deploy/*.sh
+        # -x sigue los `source`; -P SCRIPTDIR los busca junto a cada script
+        # (asi encuentra deploy/config.sh y revisa las variables que define).
+        run: shellcheck -x -P SCRIPTDIR deploy/*.sh
 
   # Comprueba que la imagen se construye (sin subirla a ningun registro).
   docker:
