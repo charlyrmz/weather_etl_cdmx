@@ -6,10 +6,9 @@ combiner: OR
 conditions:
   - displayName: "Ejecucion del job con resultado fallido"
     conditionThreshold:
-      # IMPORTANTE: el valor "failed" de la etiqueta `result` NO esta verificado.
-      # Confirmar en el Explorador de metricas (metrica
-      # run.googleapis.com/job/completed_execution_count) tras la primera ejecucion
-      # y corregir aqui si el valor real es otro; luego volver a correr schedule_job.sh.
+      # Valores de la etiqueta `result` verificados el 2026-12-16 con la API de
+      # Monitoring: "succeeded" (ejecucion manual) y "failed" (fallo provocado con
+      # --args=--argumento-invalido, que hace terminar a run_etl.py con codigo 2).
       filter: >-
         resource.type = "cloud_run_job" AND
         metric.type = "run.googleapis.com/job/completed_execution_count" AND
