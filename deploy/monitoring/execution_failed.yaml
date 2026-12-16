@@ -1,0 +1,44 @@
+# Alerta: una ejecucion del job termino con fallo.
+# Formato: AlertPolicy de la API de Cloud Monitoring. NOTIFICATION_CHANNEL es un
+# marcador que schedule_job.sh sustituye por el ID real del canal de correo.
+displayName: "weather-etl: ejecucion fallida"
+combiner: OR
+conditions:
+  - displayName: "Ejecucion del job con resultado fallido"
+    conditionThreshold:
+      # IMPORTANTE: el valor "failed" de la etiqueta `result` NO esta verificado.
+      # Confirmar en el Explorador de metricas (metrica
+      # run.googleapis.com/job/completed_execution_count) tras la primera ejecucion
+      # y corregir aqui si el valor real es otro; luego volver a correr schedule_job.sh.
+      filter: >-
+        resource.type = "cloud_run_job" AND
+        metric.type = "run.googleapis.com/job/completed_execution_count" AND
+        metric.labels.result = "failed"
+      comparison: COMPARISON_GT
+      thresholdValue: 0
+      # duration 0s: con una sola ventana de 5 min que cuente >0 basta para alertar.
+      duration: 0s
+      aggregations:
+        # La metrica es DELTA (cuantas ejecuciones terminaron en el intervalo);
+        # ALIGN_DELTA las suma por ventana de 300 s, asi 1 fallo => valor 1 > 0.
+        - alignmentPeriod: 300s
+          perSeriesAligner: ALIGN_DELTA
+      trigger:
+        count: 1
+notificationChannels:
+  - NOTIFICATION_CHANNEL
+alertStrategy:
+  # Cierra el incidente solo si pasan 30 min sin nuevos fallos (minimo permitido).
+  autoClose: 1800s
+documentation:
+  mimeType: text/markdown
+  content: |
+    Una ejecucion del Cloud Run Job `weather-etl` fallo.
+
+    Que revisar:
+    1. Logs: `gcloud logging read 'resource.type="cloud_run_job"' --limit=50`
+    2. Tabla `pipeline_runs` en Neon: la corrida deberia tener `status` de error.
+    3. Causas probables: API de OpenWeatherMap caida, base Neon dormida o sin
+       conexion, secreto rotado con un valor incorrecto.
+    El job reintenta 1 vez: la metrica cuenta ejecuciones (no intentos), asi que
+    esta alerta solo salta si el reintento tambien fallo.
