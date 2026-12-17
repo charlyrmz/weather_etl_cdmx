@@ -15,8 +15,17 @@ conditions:
         metric.type = "run.googleapis.com/job/completed_execution_count"
       duration: 7200s
       aggregations:
+        # La ausencia se evalua POR SERIE, y la metrica tiene una serie por cada
+        # valor de `result` (succeeded, failed). Sin sumarlas, la serie "failed"
+        # queda ausente 2 h despues de cualquier fallo y la alerta se dispara
+        # justo cuando todo va bien (paso el 2026-12-16 tras el fallo provocado).
+        # REDUCE_SUM las junta en una sola serie: ejecuciones del job, sin
+        # importar el resultado.
         - alignmentPeriod: 300s
           perSeriesAligner: ALIGN_DELTA
+          crossSeriesReducer: REDUCE_SUM
+          groupByFields:
+            - resource.labels.job_name
       trigger:
         count: 1
 notificationChannels:
