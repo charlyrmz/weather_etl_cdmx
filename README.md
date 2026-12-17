@@ -186,11 +186,15 @@ discusiones.
   paso es que GitHub Actions lo haga en cada fusión a `main`, autenticándose
   en GCP con Workload Identity Federation: el workflow cambia su token OIDC de
   GitHub por credenciales de corta duración, así que no hay llaves JSON
-  guardadas en los secretos del repositorio. El proveedor de identidad se
-  limitaría a este repositorio (condición sobre `assertion.repository`) y el
-  desplegador sería una cuenta de servicio propia con roles acotados, no
-  `owner` ni `editor`:
-  - `roles/run.developer`: crear y actualizar el Job.
+  guardadas en los secretos del repositorio. El proveedor de identidad solo
+  aceptaría tokens de este repositorio y de la rama `main` (condición sobre
+  `assertion.repository_id`, que a diferencia del nombre no se reutiliza si
+  el repositorio se renombra o se borra, y sobre `assertion.ref`), para que
+  un workflow en otra rama no pueda desplegar. El desplegador sería una
+  cuenta de servicio propia con roles acotados, no `owner` ni `editor`:
+  - `roles/run.developer`, sobre el Job `weather-etl` y no sobre el
+    proyecto: actualizar el Job. A nivel de proyecto el mismo rol permitiría
+    modificar o borrar cualquier servicio o Job de Cloud Run.
   - `roles/artifactregistry.writer`, sobre el repositorio `weather-etl`: subir
     la imagen.
   - `roles/iam.serviceAccountUser`, solo sobre `etl-runner`: desplegar el Job
