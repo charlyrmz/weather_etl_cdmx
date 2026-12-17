@@ -51,6 +51,11 @@ if [ -z "$channel" ]; then
   echo "ERROR: no existe el canal de correo '$ALERT_CHANNEL_NAME'; corre setup_gcp.sh primero." >&2
   exit 1
 fi
+# Con dos canales del mismo nombre, $channel tendria dos lineas y sed romperia el YAML.
+if [ "$(printf '%s\n' "$channel" | wc -l)" -gt 1 ]; then
+  echo "ERROR: hay mas de un canal '$ALERT_CHANNEL_NAME'; borra los duplicados." >&2
+  exit 1
+fi
 
 tmp_dir="$(mktemp -d)"
 trap 'rm -rf "$tmp_dir"' EXIT
@@ -63,6 +68,10 @@ for yaml in execution_failed executions_absent; do
   display_name="$(sed -n 's/^displayName: "\(.*\)"$/\1/p' "$src" | head -n 1)"
   policy="$(gcloud monitoring policies list --project="$PROJECT_ID" \
     --filter="displayName=\"$display_name\"" --format='value(name)')"
+  if [ "$(printf '%s\n' "$policy" | wc -l)" -gt 1 ]; then
+    echo "ERROR: hay mas de una politica '$display_name'; borra los duplicados." >&2
+    exit 1
+  fi
   if [ -n "$policy" ]; then
     echo "   '$display_name' ya existe, se actualiza"
     gcloud monitoring policies update "$policy" --project="$PROJECT_ID" --policy-from-file="$rendered"

@@ -7,9 +7,11 @@ combiner: OR
 conditions:
   - displayName: "Ninguna ejecucion completada en 2 horas"
     conditionAbsent:
-      # Sin filtro de resultado: cuenta cualquier ejecucion (exitosa o no).
+      # Sin filtro de resultado: cuenta cualquier ejecucion (exitosa o no). Filtra
+      # por job para que otro job del proyecto no tape la ausencia de este.
       filter: >-
         resource.type = "cloud_run_job" AND
+        resource.labels.job_name = "weather-etl" AND
         metric.type = "run.googleapis.com/job/completed_execution_count"
       duration: 7200s
       aggregations:

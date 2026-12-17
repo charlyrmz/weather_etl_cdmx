@@ -11,6 +11,7 @@ conditions:
       # --args=--argumento-invalido, que hace terminar a run_etl.py con codigo 2).
       filter: >-
         resource.type = "cloud_run_job" AND
+        resource.labels.job_name = "weather-etl" AND
         metric.type = "run.googleapis.com/job/completed_execution_count" AND
         metric.labels.result = "failed"
       comparison: COMPARISON_GT
@@ -36,7 +37,8 @@ documentation:
 
     Que revisar:
     1. Logs: `gcloud logging read 'resource.type="cloud_run_job"' --limit=50`
-    2. Tabla `pipeline_runs` en Neon: la corrida deberia tener `status` de error.
+    2. Tabla `pipeline_runs` en Neon: la corrida deberia tener `status` `failed`
+       o `partial` (una corrida parcial tambien termina con codigo distinto de 0).
     3. Causas probables: API de OpenWeatherMap caida, base Neon dormida o sin
        conexion, secreto rotado con un valor incorrecto.
     El job reintenta 1 vez: la metrica cuenta ejecuciones (no intentos), asi que

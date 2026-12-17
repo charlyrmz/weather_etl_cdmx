@@ -23,6 +23,9 @@
 #      y para que el valor viejo (ya comprometido) deje de existir:
 #        gcloud secrets versions destroy NUMERO_ANTERIOR --secret=NOMBRE
 #   El job usa `:latest`, asi que toma la version nueva en la siguiente ejecucion.
+#   3. Actualizar tambien el secret del mismo nombre en GitHub (DATABASE_URL u
+#      OPENWEATHER_API_KEY): etl.yml lo sigue usando, y con el valor viejo sus
+#      corridas fallarian.
 
 set -euo pipefail
 
