@@ -1,0 +1,38 @@
+# Alerta: no hay ninguna ejecucion terminada en 2 horas (el Scheduler dejo de
+# disparar, el job se borro, o todas las ejecuciones se quedan colgadas).
+# Complementa a execution_failed.yaml: un fallo se ve, pero un silencio no.
+# NOTIFICATION_CHANNEL lo sustituye schedule_job.sh por el ID real del canal.
+displayName: "weather-etl: sin ejecuciones en 2 horas"
+combiner: OR
+conditions:
+  - displayName: "Ninguna ejecucion completada en 2 horas"
+    conditionAbsent:
+      # Sin filtro de resultado: cuenta cualquier ejecucion (exitosa o no). Filtra
+      # por job para que otro job del proyecto no tape la ausencia de este.
+      filter: >-
+        resource.type = "cloud_run_job" AND
+        resource.labels.job_name = "weather-etl" AND
+        metric.type = "run.googleapis.com/job/completed_execution_count"
+      duration: 7200s
+      aggregations:
+        - alignmentPeriod: 300s
+          perSeriesAligner: ALIGN_DELTA
+      trigger:
+        count: 1
+notificationChannels:
+  - NOTIFICATION_CHANNEL
+alertStrategy:
+  autoClose: 1800s
+documentation:
+  mimeType: text/markdown
+  content: |
+    No se completo ninguna ejecucion de `weather-etl` en las ultimas 2 horas
+    (deberia haber una cada hora, al minuto 17).
+
+    Que revisar:
+    1. Scheduler: `gcloud scheduler jobs describe weather-etl-horario --location=us-east4`
+       (estado ENABLED, ultimo intento).
+    2. Permiso `roles/run.invoker` de `etl-scheduler` sobre el job.
+    3. Que el job `weather-etl` siga existiendo.
+    Nota: la condicion de ausencia solo funciona si la metrica ya tuvo datos antes;
+    tras crear la politica puede tardar en evaluarse.

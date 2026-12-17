@@ -26,6 +26,28 @@ jobs:
         run: ruff check .
       - name: Revisar formato (ruff format)
         run: ruff format --check .
+      - name: Revisar scripts de despliegue (shellcheck)
+        # -x sigue los `source`; -P SCRIPTDIR los busca junto a cada script
+        # (asi encuentra deploy/config.sh y revisa las variables que define).
+        run: shellcheck -x -P SCRIPTDIR deploy/*.sh
+
+  # Comprueba que la imagen se construye (sin subirla a ningun registro).
+  docker:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Construir la imagen
+        run: docker build -t weather-etl:ci .
+      # Prueba de humo: --help importa run_etl.py y todo src/ dentro de la
+      # imagen, asi que falla si el Dockerfile no copio algun modulo. Las
+      # variables son de mentira: config.py las exige al importarse, pero
+      # --help termina antes de conectarse a la base o llamar a la API.
+      - name: Probar que la imagen arranca
+        run: >-
+          docker run --rm
+          -e OPENWEATHER_API_KEY=ci
+          -e DATABASE_URL=postgresql://ci@localhost/ci
+          weather-etl:ci --help
 
   tests:
     runs-on: ubuntu-latest

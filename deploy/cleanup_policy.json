@@ -1,0 +1,12 @@
+[
+  {
+    "name": "conservar-5-mas-recientes",
+    "action": {"type": "Keep"},
+    "mostRecentVersions": {"keepCount": 5}
+  },
+  {
+    "name": "borrar-el-resto",
+    "action": {"type": "Delete"},
+    "condition": {"tagState": "any"}
+  }
+]

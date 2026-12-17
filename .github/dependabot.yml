@@ -13,3 +13,9 @@ updates:
     directory: /
     schedule:
       interval: monthly
+
+  # Imagen base del Dockerfile (fijada por digest).
+  - package-ecosystem: docker
+    directory: /
+    schedule:
+      interval: monthly
