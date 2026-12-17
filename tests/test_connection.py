@@ -11,7 +11,7 @@ from src.config import Settings
 
 def test_get_connection_sets_connect_timeout(monkeypatch):
     # Sin tiempo limite, una conexion colgada podria consumir los 5 minutos
-    # del Cloud Run Job y la corrida no quedaria registrada en pipeline_runs.
+    # del Cloud Run Job, que moriria sin un error claro en los logs.
     calls = []
     monkeypatch.setattr(load.psycopg2, "connect", lambda dsn, **kw: calls.append((dsn, kw)))
     cfg = Settings(openweather_api_key="k", database_dsn="postgresql://u:p@db.ejemplo.invalid/d")

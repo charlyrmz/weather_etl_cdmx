@@ -99,8 +99,10 @@ class LoadResult:
 def get_connection(cfg: Settings = settings) -> PgConnection:
     # Sin connect_timeout, libpq espera lo que tarde el sistema operativo en
     # rendirse (minutos) si el host no responde. En Cloud Run eso consumiria
-    # el timeout de 5 min del job, que mataria el proceso antes de registrar
-    # la corrida en pipeline_runs. 10 s alcanza para que Neon despierte.
+    # el timeout de 5 min del job: el proceso moriria sin escribir el error
+    # claro de run_etl.py y el reintento llegaria 5 min tarde. Con el limite
+    # falla en segundos y con un log legible. 10 s alcanza para que Neon
+    # despierte. (No cubre una consulta colgada ya conectado.)
     return psycopg2.connect(cfg.database_dsn, connect_timeout=CONNECT_TIMEOUT_SECONDS)
 
 

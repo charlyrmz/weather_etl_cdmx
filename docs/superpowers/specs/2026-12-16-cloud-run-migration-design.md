@@ -140,9 +140,12 @@ Cada intento deja su propia fila en `pipeline_runs`.
 
 **Scripts del repo (bash, carpeta `deploy/`):**
 - `setup_gcp.sh` — una sola vez e idempotente: habilitar APIs, repositorio y política
-  de limpieza, cuentas de servicio, secretos y sus permisos, Scheduler, alerta.
-- `deploy_job.sh` — cada versión: build, prueba `--dry-run` local, push, crear o
-  actualizar el job.
+  de limpieza, cuentas de servicio, secretos y sus permisos, canal de alertas y
+  presupuesto.
+- `schedule_job.sh` — Scheduler y políticas de alerta (se separó de `setup_gcp.sh`
+  durante la implementación porque necesita que el job ya exista).
+- `deploy_job.sh` — cada versión: build, push, crear o actualizar el job. La prueba
+  local con `--dry-run` se hace a mano antes (ver abajo); el script no la corre.
 - Variables (proyecto, región) arriba de cada script; ningún secreto en ellos.
 - `deploy_job.sh` se niega a construir si el árbol de git no está limpio (si no, la
   etiqueta SHA no corresponde al código de la imagen).

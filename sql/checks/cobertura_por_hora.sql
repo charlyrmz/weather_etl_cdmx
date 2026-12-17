@@ -34,7 +34,7 @@ corridas AS (
         COUNT(*) FILTER (WHERE triggered_by = 'cloud_scheduler') AS corridas_cloud,
         COUNT(*) FILTER (WHERE triggered_by = 'cloud_scheduler' AND status <> 'ok')
             AS corridas_cloud_no_ok,
-        string_agg(DISTINCT triggered_by, ', ') AS origenes
+        string_agg(DISTINCT triggered_by, ', ' ORDER BY triggered_by) AS origenes
     FROM pipeline_runs
     WHERE started_at >= now() - INTERVAL '26 hours'
     GROUP BY 1
