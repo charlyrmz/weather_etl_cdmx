@@ -5,5 +5,9 @@
 -r requirements.in
 pytest==9.2.0
 requests-mock==1.12.1
-ruff==0.17.6
+ruff==0.17.7
 pip-tools==7.7.0
+# pytest y build dependen de colorama solo en Windows. Se fija aqui para que
+# un lock generado en Linux (por ejemplo, el de Dependabot) no la omita: sin
+# ella, pip install --require-hashes falla en Windows.
+colorama==0.4.6
