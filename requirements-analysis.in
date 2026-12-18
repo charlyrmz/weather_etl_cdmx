@@ -11,3 +11,8 @@ pandas==3.1.2
 matplotlib==3.11.2
 nbconvert==7.18.0
 ipykernel==7.4.0
+# ipython (via ipykernel) depende de pexpect solo fuera de Windows. Como este
+# lock se genera en Windows, se fijan aqui para que el CI (Linux) los tenga con
+# hash; sin ellos pip install --require-hashes falla en Linux.
+pexpect==4.9.0
+ptyprocess==0.7.0
