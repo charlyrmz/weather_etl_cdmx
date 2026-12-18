@@ -146,3 +146,67 @@ def test_gaps_groups_consecutive_incomplete_hours():
     assert result["start"].tolist() == [_local("2026-12-17 11:00"), _local("2026-12-17 14:00")]
     assert result["end"].tolist() == [_local("2026-12-17 12:00"), _local("2026-12-17 14:00")]
     assert result["hours"].tolist() == [2, 1]
+
+
+def test_temperature_by_hour_averages_hours_not_readings():
+    # 03:00 CDMX = 09:00 UTC. Dia 1: dos lecturas (10 y 12 -> 11); dia 2: una (20).
+    readings = _readings(
+        [
+            (TLALPAN, "2026-12-17 09:05", 10.0),
+            (TLALPAN, "2026-12-17 09:40", 12.0),
+            (TLALPAN, "2026-12-18 09:17", 20.0),
+        ]
+    )
+
+    result = metrics.temperature_by_hour(readings)
+
+    assert result.loc[3, TLALPAN] == 15.5
+
+
+def test_temperature_by_hour_ignores_nulls():
+    readings = _readings(
+        [(TLALPAN, "2026-12-17 09:05", float("nan")), (TLALPAN, "2026-12-17 09:17", 18.0)]
+    )
+
+    result = metrics.temperature_by_hour(readings)
+
+    assert result.loc[3, TLALPAN] == 18.0
+
+
+def test_temperature_by_hour_excludes_before_since():
+    # 2026-12-16 07:17 UTC = 01:17 CDMX, antes de CLOUD_START.
+    readings = _readings([(TLALPAN, "2026-12-16 07:17", 5.0), (TLALPAN, "2026-12-17 07:17", 9.0)])
+
+    result = metrics.temperature_by_hour(readings)
+
+    assert result.loc[1, TLALPAN] == 9.0
+
+
+def test_freshness_minutes():
+    readings = pd.DataFrame(
+        {
+            "recorded_at": [_local("2026-12-17 10:05")],
+            "ingested_at": [_local("2026-12-17 10:17")],
+        }
+    )
+
+    assert metrics.freshness_minutes(readings).tolist() == [12.0]
+
+
+def test_runs_by_trigger_counts_per_epoch():
+    runs = pd.DataFrame(
+        {
+            "started_at": [
+                _local("2026-12-17 10:17"),
+                _local("2026-12-17 11:17"),
+                _local("2026-12-15 10:17"),
+            ],
+            "triggered_by": ["cloud_scheduler", "cloud_scheduler", "schedule"],
+            "status": ["ok", "ok", "ok"],
+        }
+    )
+
+    result = metrics.runs_by_trigger(runs)
+
+    assert result.loc[("despues", "cloud_scheduler", "ok")] == 2
+    assert result.loc[("antes", "schedule", "ok")] == 1

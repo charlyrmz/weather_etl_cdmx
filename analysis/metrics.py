@@ -86,3 +86,38 @@ def gaps(coverage: pd.DataFrame) -> pd.DataFrame:
         .reset_index(drop=True)
     )
     return streaks
+
+
+def temperature_by_hour(readings: pd.DataFrame, since: pd.Timestamp = CLOUD_START) -> pd.DataFrame:
+    """Temperatura promedio por hora del dia (0-23), una columna por zona.
+
+    Solo usa lecturas desde `since` (por defecto, la epoca completa de Cloud
+    Run). Primero promedia cada zona dentro de cada hora y despues entre dias:
+    asi una hora con dos lecturas no pesa el doble que una con una. Las
+    temperaturas nulas se ignoran.
+    """
+    recent = readings[readings["recorded_at"] >= since]
+    per_hour = (
+        recent.assign(hour_bucket=recent["recorded_at"].dt.floor("h"))
+        .groupby(["location_name", "hour_bucket"])["temperature_c"]
+        .mean()
+        .reset_index()
+    )
+    per_hour["hour"] = per_hour["hour_bucket"].dt.hour
+    return per_hour.pivot_table(
+        index="hour", columns="location_name", values="temperature_c", aggfunc="mean"
+    )
+
+
+def freshness_minutes(readings: pd.DataFrame) -> pd.Series:
+    """Minutos entre la medicion que reporta la API y su carga en la base."""
+    return (readings["ingested_at"] - readings["recorded_at"]).dt.total_seconds() / 60
+
+
+def runs_by_trigger(runs: pd.DataFrame) -> pd.Series:
+    """Corridas por epoca, origen (triggered_by) y estado."""
+    return (
+        runs.assign(epoch=_epoch(runs["started_at"]))
+        .groupby(["epoch", "triggered_by", "status"])
+        .size()
+    )
