@@ -1,0 +1,98 @@
+"""Pruebas de la exportacion, con una conexion falsa (sin base de datos)."""
+
+import pytest
+
+from analysis import export_data
+
+
+class _FakeCursor:
+    def __init__(self, log: list):
+        self.log = log
+
+    def __enter__(self):
+        return self
+
+    def __exit__(self, *args):
+        return False
+
+    def execute(self, sql):
+        self.log.append(("execute", sql))
+
+    def copy_expert(self, sql, file):
+        self.log.append(("copy", sql))
+        file.write("col_a,col_b\n1,2\n3,4\n")
+
+
+class _FakeConnection:
+    def __init__(self):
+        self.log: list = []
+
+    def set_session(self, **kwargs):
+        self.log.append(("set_session", kwargs))
+
+    def cursor(self):
+        return _FakeCursor(self.log)
+
+
+def test_get_database_url_requires_analysis_variable():
+    env = {"DATABASE_URL": "postgresql://secreto@x/db"}
+
+    with pytest.raises(SystemExit) as excinfo:
+        export_data.get_database_url(env)
+
+    message = str(excinfo.value)
+    assert "ANALYSIS_DATABASE_URL" in message
+    assert "secreto" not in message
+
+
+def test_get_database_url_rejects_empty_value():
+    with pytest.raises(SystemExit):
+        export_data.get_database_url({"ANALYSIS_DATABASE_URL": ""})
+
+
+def test_get_database_url_returns_value():
+    env = {"ANALYSIS_DATABASE_URL": "postgresql://lectura@x/db"}
+
+    assert export_data.get_database_url(env) == "postgresql://lectura@x/db"
+
+
+def test_export_tables_uses_readonly_session_and_utc(tmp_path):
+    conn = _FakeConnection()
+
+    export_data.export_tables(conn, tmp_path)
+
+    assert conn.log[0] == ("set_session", {"readonly": True})
+    first_copy = next(i for i, entry in enumerate(conn.log) if entry[0] == "copy")
+    executes = [
+        i for i, entry in enumerate(conn.log) if entry == ("execute", "SET TIME ZONE 'UTC'")
+    ]
+    assert executes and executes[0] < first_copy
+
+
+def test_export_tables_writes_both_files(tmp_path):
+    counts = export_data.export_tables(_FakeConnection(), tmp_path)
+
+    assert (tmp_path / "readings.csv").exists()
+    assert (tmp_path / "runs.csv").exists()
+    assert counts == {"readings.csv": 2, "runs.csv": 2}
+
+
+def test_export_tables_wraps_queries_in_copy(tmp_path):
+    conn = _FakeConnection()
+
+    export_data.export_tables(conn, tmp_path)
+
+    copies = [sql for kind, sql in conn.log if kind == "copy"]
+    assert copies == [
+        f"COPY ({export_data.READINGS_SQL}) TO STDOUT WITH CSV HEADER",
+        f"COPY ({export_data.RUNS_SQL}) TO STDOUT WITH CSV HEADER",
+    ]
+
+
+def test_readings_sql_exports_utc_columns():
+    assert "recorded_at AT TIME ZONE 'UTC' AS recorded_at_utc" in export_data.READINGS_SQL
+    assert "ingested_at AT TIME ZONE 'UTC' AS ingested_at_utc" in export_data.READINGS_SQL
+
+
+def test_runs_sql_excludes_error_message():
+    assert "error_message" not in export_data.RUNS_SQL
