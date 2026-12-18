@@ -78,7 +78,16 @@ def main() -> None:
     load_dotenv()
     url = get_database_url(os.environ)
     DATA_DIR.mkdir(exist_ok=True)
-    conn = psycopg2.connect(url, connect_timeout=10)
+    try:
+        conn = psycopg2.connect(url, connect_timeout=10)
+    except psycopg2.Error as exc:
+        # Solo el tipo de error, como en run_etl.py: libpq copia fragmentos de
+        # la cadena de conexion en sus mensajes (con una URL mal armada, hasta
+        # un pedazo de la contrasena). `from None` evita imprimir el original.
+        raise SystemExit(
+            f"No se pudo conectar a Neon ({type(exc).__name__}). Revisa el formato de "
+            "ANALYSIS_DATABASE_URL: postgresql://usuario:contrasena@host/base?sslmode=require"
+        ) from None
     try:
         counts = export_tables(conn, DATA_DIR)
     finally:

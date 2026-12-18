@@ -96,3 +96,24 @@ def test_readings_sql_exports_utc_columns():
 
 def test_runs_sql_excludes_error_message():
     assert "error_message" not in export_data.RUNS_SQL
+
+
+def test_main_hides_connection_error_details(monkeypatch, capsys):
+    # libpq copia fragmentos de la cadena de conexion en sus mensajes de error
+    # (por ejemplo, un pedazo de la contrasena si la URL esta mal armada).
+    def fake_connect(*args, **kwargs):
+        raise export_data.psycopg2.OperationalError(
+            'could not translate host name "secreto" to address'
+        )
+
+    monkeypatch.setenv("ANALYSIS_DATABASE_URL", "postgresql://lectura:secreto@x/db")
+    monkeypatch.setattr(export_data, "load_dotenv", lambda: None)
+    monkeypatch.setattr(export_data.psycopg2, "connect", fake_connect)
+
+    with pytest.raises(SystemExit) as excinfo:
+        export_data.main()
+
+    message = str(excinfo.value)
+    assert "OperationalError" in message
+    assert "secreto" not in message
+    assert "secreto" not in capsys.readouterr().err
