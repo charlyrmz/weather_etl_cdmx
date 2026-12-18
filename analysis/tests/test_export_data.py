@@ -117,3 +117,28 @@ def test_main_hides_connection_error_details(monkeypatch, capsys):
     assert "OperationalError" in message
     assert "secreto" not in message
     assert "secreto" not in capsys.readouterr().err
+
+
+@pytest.mark.parametrize(
+    ("libpq_message", "expected_hint"),
+    [
+        ('FATAL:  password authentication failed for user "lectura"', "contrasena"),
+        ('could not translate host name "secreto" to address', "host"),
+        ('FATAL:  role "secreto" does not exist', "no existe"),
+        ('FATAL:  database "secreto" does not exist', "no existe"),
+        ("timeout expired", "respuesta"),
+    ],
+)
+def test_connection_hint_names_cause_without_details(libpq_message, expected_hint):
+    hint = export_data.connection_hint(export_data.psycopg2.OperationalError(libpq_message))
+
+    assert expected_hint in hint
+    assert "secreto" not in hint
+    assert "lectura" not in hint
+
+
+def test_connection_hint_unknown_error_is_generic():
+    hint = export_data.connection_hint(export_data.psycopg2.OperationalError("algo raro: secreto"))
+
+    assert "secreto" not in hint
+    assert hint

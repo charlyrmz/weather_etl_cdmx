@@ -45,6 +45,26 @@ RUNS_SQL = (
 EXPORTS = {"readings.csv": READINGS_SQL, "runs.csv": RUNS_SQL}
 
 
+# Causas comunes de un fallo de conexion, reconocidas por un fragmento fijo del
+# mensaje de libpq. Se muestra la pista, nunca el mensaje: puede traer partes de
+# la cadena de conexion.
+_CONNECTION_HINTS = (
+    ("password authentication failed", "el usuario o la contrasena no coinciden con el rol"),
+    ("could not translate host name", "el host no existe: revisa el host o el @ de la URL"),
+    ("does not exist", "el rol o la base no existe (revisa sus nombres en Neon)"),
+    ("timeout expired", "no hubo respuesta del servidor en 10 s (red o host)"),
+)
+
+
+def connection_hint(exc: Exception) -> str:
+    """Pista sobre la causa de un error de conexion, sin copiar su mensaje."""
+    message = str(exc)
+    for fragment, hint in _CONNECTION_HINTS:
+        if fragment in message:
+            return hint
+    return "causa no reconocida; revisa el formato de la URL"
+
+
 def get_database_url(env: Mapping[str, str]) -> str:
     """Cadena de conexion del rol de solo lectura; nunca se muestra su valor."""
     url = env.get("ANALYSIS_DATABASE_URL")
@@ -85,8 +105,9 @@ def main() -> None:
         # la cadena de conexion en sus mensajes (con una URL mal armada, hasta
         # un pedazo de la contrasena). `from None` evita imprimir el original.
         raise SystemExit(
-            f"No se pudo conectar a Neon ({type(exc).__name__}). Revisa el formato de "
-            "ANALYSIS_DATABASE_URL: postgresql://usuario:contrasena@host/base?sslmode=require"
+            f"No se pudo conectar a Neon ({type(exc).__name__}): {connection_hint(exc)}.\n"
+            "Formato de ANALYSIS_DATABASE_URL: "
+            "postgresql://usuario:contrasena@host/base?sslmode=require"
         ) from None
     try:
         counts = export_tables(conn, DATA_DIR)
