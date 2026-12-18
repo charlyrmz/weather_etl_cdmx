@@ -110,3 +110,9 @@ jobs:
         run: pip install --require-hashes -r requirements-analysis.txt
       - name: Correr pruebas del analisis
         run: pytest analysis/tests -v
+      - name: Ejecutar el notebook de principio a fin
+        # Comprueba que el analisis se puede repetir con los CSV del repo: falla
+        # si una celda falla. Escribe la copia ejecutada fuera del repo.
+        run: >-
+          jupyter nbconvert --to notebook --execute analysis/weather_analysis.ipynb
+          --output-dir "$RUNNER_TEMP"
