@@ -1,0 +1,18 @@
+# Dependencias del analisis de datos (carpeta analysis/). NO las usa el ETL
+# ni su imagen Docker: van en un lock aparte para no inflarlos.
+# -c obliga a usar las mismas versiones que el entorno de desarrollo, asi que
+# este entorno es el de desarrollo mas lo del analisis. Se compila a
+# requirements-analysis.txt con:
+#   pip-compile --allow-unsafe --generate-hashes --strip-extras requirements-analysis.in
+# (en Windows, para que el lock conserve colorama).
+-c requirements-dev.txt
+-r requirements-dev.in
+pandas==3.1.2
+matplotlib==3.11.2
+nbconvert==7.18.0
+ipykernel==7.4.0
+# ipython (via ipykernel) depende de pexpect solo fuera de Windows. Como este
+# lock se genera en Windows, se fijan aqui para que el CI (Linux) los tenga con
+# hash; sin ellos pip install --require-hashes falla en Linux.
+pexpect==4.9.0
+ptyprocess==0.7.0
