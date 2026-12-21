@@ -32,6 +32,15 @@ JOB_FLAGS=(--project="$PROJECT_ID" --region="$REGION")
 DEPLOY_INPUTS=(Dockerfile .dockerignore requirements.txt run_etl.py src sql
   deploy/deploy_job.sh deploy/config.sh)
 
+# gcloud puede esperar 30 min o mas si Cloud Run esta lento, y la version nueva quedaria
+# activa sin verificar en el minuto 17. Con un limite, el paso falla y se restaura. Los
+# limites suman menos de los 12 min que hay entre el cierre de la ventana y el 17.
+with_limit() {
+  local seconds="$1"
+  shift
+  timeout --kill-after=10 "$seconds" "$@"
+}
+
 tmp_dir="$(mktemp -d)"
 restore_needed=false
 
@@ -43,9 +52,11 @@ on_exit() {
   local status=$?
   if [ "$restore_needed" = true ]; then
     echo "ERROR: el despliegue fallo; se restaura la version anterior ($deployed_image)" >&2
-    if gcloud run jobs replace "$tmp_dir/previous_job.yaml" "${JOB_FLAGS[@]}" \
-      || gcloud run jobs update "$JOB" --image="$deployed_image" "${JOB_FLAGS[@]}"; then
+    if with_limit 60 gcloud run jobs replace "$tmp_dir/previous_job.yaml" "${JOB_FLAGS[@]}"; then
       echo "Version anterior restaurada. La recoleccion sigue con ella." >&2
+    elif with_limit 60 gcloud run jobs update "$JOB" --image="$deployed_image" "${JOB_FLAGS[@]}"; then
+      echo "ATENCION: solo se restauro la imagen. Si este commit cambio la configuracion del" >&2
+      echo "job (memoria, secretos, cuenta), sigue activa la nueva: revisala antes del minuto 17." >&2
     else
       echo "URGENTE: no se pudo restaurar. Antes del minuto 17 corre:" >&2
       echo "  gcloud run jobs update $JOB --image=$deployed_image ${JOB_FLAGS[*]}" >&2
@@ -118,13 +129,16 @@ docker push "$IMAGE"
 echo "== 5/6 Desplegando el job '$JOB' en $REGION"
 wait_for_window
 if [ -n "$deployed_image" ]; then
-  gcloud run jobs describe "$JOB" "${JOB_FLAGS[@]}" --format=export >"$tmp_dir/previous_job.yaml"
+  # Se quita el namespace (el numero del proyecto): con el, `jobs replace` consulta los
+  # datos del proyecto, y etl-deployer no tiene permisos a ese nivel. Sin el, usa --project.
+  gcloud run jobs describe "$JOB" "${JOB_FLAGS[@]}" --format=export \
+    | sed '/^  namespace:/d' >"$tmp_dir/previous_job.yaml"
   restore_needed=true
 fi
 # --set-secrets inyecta los secretos como variables de entorno en tiempo de ejecucion;
 # nunca viajan en la imagen. ETL_TRIGGER queda en cloud_scheduler como valor por defecto
 # (una corrida manual lo sobreescribe con --update-env-vars).
-gcloud run jobs deploy "$JOB" "${JOB_FLAGS[@]}" \
+with_limit 120 gcloud run jobs deploy "$JOB" "${JOB_FLAGS[@]}" \
   --image="$IMAGE" \
   --service-account="$RUNNER_SA" \
   --set-secrets=DATABASE_URL=database-url:latest,OPENWEATHER_API_KEY=openweather-api-key:latest \
@@ -138,9 +152,10 @@ gcloud run jobs deploy "$JOB" "${JOB_FLAGS[@]}" \
 echo "== 6/6 Verificando con una corrida real"
 # Prueba lo que --dry-run no puede: los secretos, la cuenta de servicio y la base. Repetir
 # lecturas no duplica filas (UNIQUE en weather_readings), y ETL_TRIGGER=deploy distingue
-# esta corrida en pipeline_runs. El limite de 3 min vale solo para esta ejecucion.
-gcloud run jobs execute "$JOB" "${JOB_FLAGS[@]}" \
-  --update-env-vars=ETL_TRIGGER=deploy --task-timeout=3m --wait
+# esta corrida en pipeline_runs. El limite de 2 min por intento vale solo
+# para esta ejecucion.
+with_limit 300 gcloud run jobs execute "$JOB" "${JOB_FLAGS[@]}" \
+  --update-env-vars=ETL_TRIGGER=deploy --task-timeout=2m --wait
 restore_needed=false
 
 echo

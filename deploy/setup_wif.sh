@@ -69,6 +69,7 @@ echo "== 3/5 Proveedor OIDC '$WIF_PROVIDER' (solo este repositorio, main y push)
 #                  referencia de main aunque los provoque un PR ajeno.
 CONDITION="assertion.repository_id == '$GITHUB_REPOSITORY_ID' && assertion.ref == 'refs/heads/main' && assertion.event_name == 'push'"
 OIDC_FLAGS=(
+  --issuer-uri="https://token.actions.githubusercontent.com"
   --attribute-mapping="google.subject=assertion.sub,attribute.repository_id=assertion.repository_id"
   --attribute-condition="$CONDITION"
 )
@@ -80,7 +81,7 @@ if existe gcloud iam workload-identity-pools providers describe "$WIF_PROVIDER" 
   gcloud iam workload-identity-pools providers update-oidc "$WIF_PROVIDER" "${PROVIDER_FLAGS[@]}" "${OIDC_FLAGS[@]}"
 else
   gcloud iam workload-identity-pools providers create-oidc "$WIF_PROVIDER" "${PROVIDER_FLAGS[@]}" \
-    --issuer-uri="https://token.actions.githubusercontent.com" "${OIDC_FLAGS[@]}"
+    "${OIDC_FLAGS[@]}"
 fi
 
 echo "== 4/5 Cuenta desplegadora $DEPLOYER_SA"

@@ -7,6 +7,7 @@ ensayar en produccion: que un despliegue malo se detenga a tiempo o se deshaga.
 """
 
 import os
+import re
 import shutil
 import subprocess
 from pathlib import Path
@@ -26,21 +27,33 @@ IMAGE = "us-east4-docker.pkg.dev/weather-etl-cdmx/weather-etl/weather-etl"
 FAKE_GCLOUD = r"""#!/usr/bin/env bash
 echo "gcloud $*" >> "$CALLS"
 case "$*" in
-  *"jobs describe"*"--format=export"*) echo "definicion-anterior" ;;
+  *"jobs describe"*"--format=export"*)
+    printf 'kind: Job\nmetadata:\n  name: weather-etl\n'
+    printf "  namespace: '758425025334'\nspec: definicion-anterior\n" ;;
   *"jobs describe"*)
     if [ -n "${FAKE_DESCRIBE_ERROR:-}" ]; then echo "$FAKE_DESCRIBE_ERROR" >&2; exit 1; fi
     echo "$FAKE_DEPLOYED_IMAGE" ;;
   *"jobs deploy"*) exit "${FAKE_DEPLOY_EXIT:-0}" ;;
   *"jobs execute"*) exit "${FAKE_EXECUTE_EXIT:-0}" ;;
   *"jobs replace"*)
-    echo "replace-recibio $(cat "$4")" >> "$CALLS"
+    # Con namespace, gcloud consulta el proyecto, y etl-deployer no tiene ese permiso.
+    if grep -q "namespace:" "$4"; then echo "PERMISSION_DENIED" >&2; exit 1; fi
+    echo "replace-recibio $(tr '\n' ' ' < "$4")" >> "$CALLS"
     exit "${FAKE_REPLACE_EXIT:-0}" ;;
+  *"jobs update"*) exit "${FAKE_UPDATE_EXIT:-0}" ;;
 esac
 """
 
 FAKE_DOCKER = r"""#!/usr/bin/env bash
 echo "docker $*" >> "$CALLS"
 if [ "$1" = run ]; then exit "${FAKE_DRY_RUN_EXIT:-0}"; fi
+"""
+
+# Anota el limite de cada comando y lo ejecuta.
+FAKE_TIMEOUT = r"""#!/usr/bin/env bash
+echo "timeout $*" >> "$CALLS"
+shift 2
+exec "$@"
 """
 
 FAKE_DATE = '#!/usr/bin/env bash\necho "${FAKE_TIME:-30 00}"\n'
@@ -59,6 +72,7 @@ class Sandbox:
         for name, body in {
             "gcloud": FAKE_GCLOUD,
             "docker": FAKE_DOCKER,
+            "timeout": FAKE_TIMEOUT,
             "date": FAKE_DATE,
             "sleep": FAKE_SLEEP,
         }.items():
@@ -190,7 +204,9 @@ def test_restores_previous_definition_on_failure(sandbox, failure):
     result = sandbox.deploy(deployed=sandbox.first_commit, **{failure: "1"})
 
     assert result.returncode != 0
-    assert "replace-recibio definicion-anterior" in sandbox.calls
+    assert "name: weather-etl spec: definicion-anterior" in sandbox.calls
+    assert "jobs update" not in sandbox.calls
+    assert "Version anterior restaurada" in result.stderr
 
 
 def test_falls_back_to_previous_image_if_replace_fails(sandbox):
@@ -201,6 +217,34 @@ def test_falls_back_to_previous_image_if_replace_fails(sandbox):
 
     assert result.returncode != 0
     assert f"jobs update weather-etl --image={IMAGE}:{sandbox.first_commit}" in sandbox.calls
+    assert "Version anterior restaurada" not in result.stderr
+    assert "solo se restauro la imagen" in result.stderr
+
+
+def test_says_so_when_nothing_could_be_restored(sandbox):
+    sandbox.commit("run_etl.py", "version 2")
+    result = sandbox.deploy(
+        deployed=sandbox.first_commit,
+        FAKE_EXECUTE_EXIT="1",
+        FAKE_REPLACE_EXIT="1",
+        FAKE_UPDATE_EXIT="1",
+    )
+
+    assert result.returncode != 0
+    assert "URGENTE" in result.stderr
+
+
+def test_worst_case_ends_before_the_hourly_run(sandbox):
+    # Todo lo que toca el job tiene limite, y la suma cabe entre el cierre de la ventana
+    # (minuto 05) y la corrida del minuto 17, aunque cada paso agote su tiempo.
+    sandbox.commit("run_etl.py", "version 2")
+    sandbox.deploy(deployed=sandbox.first_commit, FAKE_EXECUTE_EXIT="1", FAKE_REPLACE_EXIT="1")
+
+    limits = re.findall(
+        r"^timeout --kill-after=(\d+) (\d+) gcloud run jobs (\w+)", sandbox.calls, re.MULTILINE
+    )
+    assert [step for _, _, step in limits] == ["deploy", "execute", "replace", "update"]
+    assert sum(int(kill) + int(limit) for kill, limit, _ in limits) < (17 - 5) * 60
 
 
 def test_aborts_when_current_job_cannot_be_read(sandbox):

@@ -3,8 +3,8 @@
 # Se carga con `source` (no se ejecuta directamente).
 #
 # Ventana segura: del minuto 20 al 04 de la hora siguiente. Cierra en el 05 porque, en el
-# peor caso (actualizar, dos intentos de prueba de 3 min y restaurar), se termina antes
-# del 17; abre en el 20 porque una corrida normal tarda menos de 1 min.
+# peor caso (cada paso agota el limite que le pone deploy_job.sh), se termina antes del 17;
+# abre en el 20 porque una corrida normal tarda menos de 1 min.
 
 WINDOW_CLOSES=5
 WINDOW_OPENS=20

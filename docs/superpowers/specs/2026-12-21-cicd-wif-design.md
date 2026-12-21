@@ -57,15 +57,19 @@ referencia de `main`.
    con `--dry-run`, que llama a la API real y no toca la base.
 4. Sube la imagen y espera la ventana segura (minutos 20 a 04 de la hora siguiente).
 5. Guarda la definición completa del job, lo actualiza y lo ejecuta una vez con
-   `ETL_TRIGGER=deploy` y un límite de 3 min por intento.
+   `ETL_TRIGGER=deploy` y un límite de 2 min por intento.
 6. Si algo falla desde que empezó a actualizar, restaura la definición
-   guardada (imagen y configuración).
+   guardada (imagen y configuración). Si eso falla, restaura solo la imagen y lo avisa.
 
-**Por qué la ventana cierra en el minuto 05:** en el peor caso (dos intentos de 3 min más
-actualizar y restaurar) se termina antes del minuto 17.
+**Por qué la ventana cierra en el minuto 05:** cada paso que toca el job tiene un límite de tiempo,
+y todos juntos suman menos de los 12 minutos que faltan para el 17.
 
 ## Límites aceptados
 
+- Restaurar el job no revierte la base. La verificación aplica `sql/schema.sql`, que hoy
+  solo usa `IF NOT EXISTS`; un cambio de esquema futuro debe ser compatible con la versión
+  anterior.
+- La limpieza conserva 5 imágenes, contando las de despliegues fallidos.
 - Quien puede cambiar la imagen y ejecutarla como `etl-runner` puede leer sus secretos.
   La barrera real es quién escribe en `main`.
 - La autenticación completa solo se prueba al fusionar: el proveedor rechaza otras ramas.
