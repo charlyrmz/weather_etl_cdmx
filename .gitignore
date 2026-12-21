@@ -17,3 +17,6 @@ htmlcov/
 .DS_Store
 .vscode/
 .idea/
+
+# Credenciales temporales que google-github-actions/auth deja en la raiz del repo
+gha-creds-*.json

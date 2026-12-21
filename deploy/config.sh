@@ -18,6 +18,16 @@ SCHEDULER_JOB="weather-etl-horario"
 RUNNER_SA="etl-runner@${PROJECT_ID}.iam.gserviceaccount.com"
 SCHEDULER_SA="etl-scheduler@${PROJECT_ID}.iam.gserviceaccount.com"
 
+# Despliegue desde GitHub Actions (setup_wif.sh). etl-deployer es una tercera cuenta:
+# puede cambiar el job, pero no es la que lo corre ni la que lo programa.
+DEPLOYER_SA="etl-deployer@${PROJECT_ID}.iam.gserviceaccount.com"
+WIF_POOL="github"
+WIF_PROVIDER="weather-etl-cdmx"
+# ID numerico del repositorio en GitHub (gh api repos/OWNER/REPO --jq .id). No es
+# secreto. Se usa en vez del nombre porque un nombre borrado lo puede registrar otra
+# persona; el ID nunca se reutiliza.
+GITHUB_REPOSITORY_ID="1467002499"
+
 IMAGE_BASE="${REGION}-docker.pkg.dev/${PROJECT_ID}/${REPOSITORY}/weather-etl"
 
 # Nombre del canal de correo en Cloud Monitoring (se usa para crearlo y para
@@ -26,3 +36,4 @@ ALERT_CHANNEL_NAME="weather-etl-cdmx-alertas"
 
 # Estas variables las usan los scripts que hacen `source` de este archivo.
 export PROJECT_ID REGION REPOSITORY JOB SCHEDULER_JOB RUNNER_SA SCHEDULER_SA IMAGE_BASE ALERT_CHANNEL_NAME
+export DEPLOYER_SA WIF_POOL WIF_PROVIDER GITHUB_REPOSITORY_ID

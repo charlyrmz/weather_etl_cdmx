@@ -8,6 +8,8 @@
 # Secretos y archivos locales
 **/.env*
 local/
+# Credenciales temporales de google-github-actions/auth
+gha-creds-*.json
 
 # Entorno virtual, control de versiones y CI
 .venv/

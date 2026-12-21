@@ -21,6 +21,7 @@ una base de datos relacional.
 - [x] Pruebas de integracion de carga (contra PostgreSQL real)
 - [x] Pruebas del orquestador
 - [x] CI con GitHub Actions (pruebas con PostgreSQL real en cada push)
+- [x] Despliegue continuo a Cloud Run con Workload Identity Federation
 
 ## Zonas monitoreadas
 
@@ -112,6 +113,30 @@ mismo para un proyecto de portafolio. Aqui va el registro:
   prueba es el SQL (conflictos, transacciones, tipos). Cada prueba crea un
   esquema temporal y lo borra al terminar, asi que nunca toca los datos
   reales. Si no hay base disponible, esas pruebas se omiten.
+- **Despliegue desde GitHub Actions sin llaves (Workload Identity Federation)**:
+  una llave JSON guardada como secreto no caduca, y quien la copie puede
+  desplegar hasta que alguien la revoque. En su lugar, GitHub firma un token
+  que dice qué repositorio, rama y evento lo pidió, y GCP lo cambia por
+  credenciales temporales. El proveedor solo acepta tokens de este repositorio
+  (`assertion.repository_id`, que a diferencia del nombre no se reutiliza si el
+  repositorio se borra), de la rama `main` (`assertion.ref`) y del evento
+  `push` (`assertion.event_name`). El evento importa porque `workflow_run` y
+  `pull_request_target` también corren con la referencia de `main`, aunque los
+  provoque un pull request ajeno.
+- **Una cuenta desplegadora con permisos por recurso, no por proyecto**:
+  `etl-deployer` tiene `run.developer` solo sobre el Job `weather-etl`,
+  `artifactregistry.writer` solo sobre el repositorio de imágenes e
+  `iam.serviceAccountUser` solo sobre `etl-runner`. Se suplanta una cuenta de
+  servicio, en vez de dar los roles directo a la identidad de GitHub, porque
+  [Cloud Run no admite ese acceso directo](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services).
+  Límite conocido: quien puede cambiar la imagen que corre como `etl-runner`
+  puede leer sus secretos, así que la barrera real es quién escribe en `main`.
+- **Un despliegue no debe costar una hora de datos**: la imagen se prueba con
+  `--dry-run` (API real, sin tocar la base) antes de actualizar el Job, que solo
+  se actualiza entre los minutos 20 y 04 para no coincidir con la corrida del
+  minuto 17. Después se ejecuta una vez y, si falla, se restaura la definición
+  anterior completa. Si un cambio no afecta la imagen ni la configuración del
+  Job (por ejemplo, este README), no se despliega nada.
 
 ## Como correrlo
 
@@ -169,6 +194,27 @@ mismo para un proyecto de portafolio. Aqui va el registro:
    Con `--dry-run` extrae y transforma, pero no escribe nada en la base.
    Sirve para revisar los datos antes de cargarlos.
 
+### Despliegue en Cloud Run
+
+Cada push a `main` que pasa el CI se despliega solo (job `deploy` de
+`.github/workflows/ci.yml`). La identidad y los permisos se crean una vez, con
+una cuenta Owner del proyecto; el script se puede repetir sin problema:
+
+```
+bash deploy/setup_wif.sh
+```
+
+Para volver a una versión anterior, se apunta el Job a su imagen (el tag es el
+hash corto del commit):
+
+```
+gcloud run jobs update weather-etl --region=us-east4 --project=weather-etl-cdmx \
+  --image=us-east4-docker.pkg.dev/weather-etl-cdmx/weather-etl/weather-etl:HASH
+```
+
+Después hay que revertir el commit en `main`; si no, el siguiente despliegue
+volvería a subir el error.
+
 ## Como se construyo
 
 Construi este proyecto haciendo *pair programming* con Claude, el asistente
@@ -181,24 +227,6 @@ discusiones.
 
 ## Próximos pasos
 
-- **CI/CD con Workload Identity Federation.** Hoy la imagen se construye y el
-  Cloud Run Job se actualiza a mano con `deploy/deploy_job.sh`. El siguiente
-  paso es que GitHub Actions lo haga en cada fusión a `main`, autenticándose
-  en GCP con Workload Identity Federation: el workflow cambia su token OIDC de
-  GitHub por credenciales de corta duración, así que no hay llaves JSON
-  guardadas en los secretos del repositorio. El proveedor de identidad solo
-  aceptaría tokens de este repositorio y de la rama `main` (condición sobre
-  `assertion.repository_id`, que a diferencia del nombre no se reutiliza si
-  el repositorio se renombra o se borra, y sobre `assertion.ref`), para que
-  un workflow en otra rama no pueda desplegar. El desplegador sería una
-  cuenta de servicio propia con roles acotados, no `owner` ni `editor`:
-  - `roles/run.developer`, sobre el Job `weather-etl` y no sobre el
-    proyecto: actualizar el Job. A nivel de proyecto el mismo rol permitiría
-    modificar o borrar cualquier servicio o Job de Cloud Run.
-  - `roles/artifactregistry.writer`, sobre el repositorio `weather-etl`: subir
-    la imagen.
-  - `roles/iam.serviceAccountUser`, solo sobre `etl-runner`: desplegar el Job
-    para que corra con esa identidad, sin poder actuar como otras cuentas.
 - Agregar pronostico a 5 dias, no solo clima actual.
 - Orquestar con Airflow para ejecuciones programadas.
 - Exponer los datos cargados a traves de una API hecha con Django REST
