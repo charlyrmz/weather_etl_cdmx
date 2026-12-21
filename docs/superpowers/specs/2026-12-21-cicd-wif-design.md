@@ -58,7 +58,7 @@ referencia de `main`.
 4. Sube la imagen y espera la ventana segura (minutos 20 a 04 de la hora siguiente).
 5. Guarda la definición completa del job, lo actualiza y lo ejecuta una vez con
    `ETL_TRIGGER=deploy` y un límite de 3 min por intento.
-6. Si algo falla desde que empezó a actualizar, o si se cancela, restaura la definición
+6. Si algo falla desde que empezó a actualizar, restaura la definición
    guardada (imagen y configuración).
 
 **Por qué la ventana cierra en el minuto 05:** en el peor caso (dos intentos de 3 min más
@@ -71,3 +71,5 @@ actualizar y restaurar) se termina antes del minuto 17.
 - La autenticación completa solo se prueba al fusionar: el proveedor rechaza otras ramas.
 - Un fallo pasajero de la API durante la verificación también restaura la versión
   anterior. Es preferible: se vuelve a correr el job de Actions.
+- Cancelar el job desde GitHub a media verificación puede no dar tiempo de restaurar:
+  Actions mata el proceso en segundos. La versión que quedaría ya pasó `--dry-run`.
