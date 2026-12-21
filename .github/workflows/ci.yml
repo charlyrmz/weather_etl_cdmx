@@ -1,4 +1,5 @@
-# Revisa estilo y corre todas las pruebas en cada push y pull request.
+# Revisa estilo y corre todas las pruebas en cada push y pull request. En main, ademas
+# despliega a Cloud Run si todo paso.
 name: CI
 
 on:
@@ -116,3 +117,45 @@ jobs:
         run: >-
           jupyter nbconvert --to notebook --execute analysis/weather_analysis.ipynb
           --output-dir "$RUNNER_TEMP"
+
+  # Despliega a Cloud Run cada push a main, solo si pasaron TODOS los jobs de
+  # arriba. Va en este workflow y no en otro con `workflow_run` porque asi se
+  # despliega el mismo commit que se probo, y en un pull request el token de
+  # GitHub no es de main, por lo que GCP lo rechaza aunque alguien quite el `if`.
+  deploy:
+    needs: [lint, docker, tests, analysis]
+    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    # Puede esperar hasta 15 min la ventana segura (ver deploy_window.sh).
+    timeout-minutes: 40
+    # Un despliegue a la vez. No se cancela el que va en curso: cortarlo a la
+    # mitad podria dejar activa una version sin verificar.
+    concurrency:
+      group: deploy
+      cancel-in-progress: false
+    # id-token: write permite pedir el token OIDC que se cambia por credenciales
+    # de GCP. Solo lo tiene este job.
+    permissions:
+      contents: read
+      id-token: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          # Historial completo: deploy_job.sh compara contra el commit desplegado.
+          fetch-depth: 0
+          persist-credentials: false
+      # Ninguno de estos valores es secreto: sin un token de este repositorio y
+      # de main no sirven. Los crea deploy/setup_wif.sh.
+      - name: Autenticarse en GCP con Workload Identity Federation
+        uses: google-github-actions/auth@9f7340860df7cdfaba9f643d21e26ff0024a5e77 # v3.1.0
+        with:
+          workload_identity_provider: projects/758425025334/locations/global/workloadIdentityPools/github/providers/weather-etl-cdmx
+          service_account: etl-deployer@weather-etl-cdmx.iam.gserviceaccount.com
+      - uses: google-github-actions/setup-gcloud@aa5489c8933f4cc7a4f7d45035b3b1440c9c10db # v3.0.1
+      - name: Autenticar Docker contra Artifact Registry
+        run: gcloud auth configure-docker us-east4-docker.pkg.dev --quiet
+      - name: Probar, desplegar y verificar
+        run: bash deploy/deploy_job.sh
+        env:
+          # Para la prueba con --dry-run, antes de tocar el job.
+          OPENWEATHER_API_KEY: ${{ secrets.OPENWEATHER_API_KEY }}
