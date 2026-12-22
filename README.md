@@ -30,7 +30,6 @@ flowchart LR
     G["GitHub Actions<br/>push a main"] -- "imagen" --> R["Artifact Registry"]
     G -- "actualiza y verifica" --> J
     R --> J
-    E["GitHub Actions<br/>etl.yml, complemento"] -.-> N
     N -- "rol de solo lectura" --> C["CSV y notebook<br/>de análisis"]
 ```
 
@@ -63,10 +62,9 @@ analysis/
 ├── metrics.py         # cobertura, temperatura por hora y latencia, con pandas
 └── weather_analysis.ipynb  # el análisis, sobre los CSV del repositorio
 data/                  # lecturas y corridas exportadas a CSV
-tests/                 # pruebas del ETL y de los scripts de despliegue
+tests/                 # pruebas del ETL, de los scripts de despliegue y de los workflows
 .github/workflows/
-├── ci.yml             # pruebas y despliegue
-└── etl.yml            # corrida programada de GitHub, como complemento
+└── ci.yml             # pruebas y despliegue
 ```
 
 ## Fuente de datos
@@ -136,10 +134,15 @@ laptop estaba prendida. Aun sumando las dos, el resultado fue insuficiente:
 
 Elegí un Cloud Run **Job** y no un *Service* porque el ETL es una tarea que
 empieza y termina, no un servidor que espera peticiones, y su código de
-salida ya dice si salió bien. El workflow de GitHub (`etl.yml`) sigue activo
-como complemento. Cuando los dos corren en la misma hora suele quedar una
-segunda lectura, con otra hora de medición; el análisis promedia primero
-dentro de cada hora para que no pese doble.
+salida ya dice si salió bien.
+
+El workflow de GitHub (`etl.yml`) siguió unos días como complemento, hasta que
+los datos mostraron que sobraba: del 16 al 22 de diciembre, Cloud Run tuvo al
+menos una ejecución exitosa en las 143 horas medidas, y las 25 corridas
+programadas de GitHub no cubrieron ninguna que faltara. Lo retiré, y con él la
+conexión a la base que estaba guardada en GitHub. En las horas en que corrieron
+los dos suele haber una segunda lectura, con otra hora de medición; el análisis
+promedia primero dentro de cada hora para que no pese doble.
 
 ### Alertar también el silencio
 
@@ -197,10 +200,11 @@ porque
 
 **Límites conocidos:** quien puede cambiar la imagen que corre como
 `etl-runner` puede leer sus secretos; por eso `main` está protegida y todo
-entra por pull request con el CI en verde. Además, la API key y la conexión a
-la base también son secretos del repositorio en GitHub, porque los usa
-`etl.yml`: quien tenga permiso de escritura podría leerlos desde otra rama.
-Hoy soy el único colaborador; limitarlos a `main` está en "Próximos pasos".
+entra por pull request con el CI en verde. En GitHub solo queda la API key, en
+un *environment* limitado a `main`: un workflow de otra rama no puede leerla.
+La conexión a la base vive solo en Secret Manager. El límite que queda es que
+`main` no exige aprobaciones: hoy soy el único colaborador; si se suma alguien,
+habría que pedir al menos una.
 
 ### Un despliegue no debe costar una hora de datos
 
@@ -381,8 +385,11 @@ Los scripts son de bash (en Windows, Git Bash). Antes de empezar hacen falta:
 - un proyecto de Google Cloud con facturación vinculada, y `gcloud` con el
   componente `beta`, autenticado con una cuenta Owner;
 - Docker corriendo y la API key en `.env`;
-- en GitHub, los secretos `OPENWEATHER_API_KEY` (lo usa el despliegue) y
-  `DATABASE_URL` (lo usa `etl.yml`);
+- en GitHub, un *environment* `produccion` con el secreto
+  `OPENWEATHER_API_KEY`, que usa el despliegue. Se limita a `main` con
+  *Selected branches*; *Protected branches only* no reconoce los rulesets.
+  Hay que crearlo antes del primer push: si no existe, GitHub lo crea sin
+  límite de rama;
 - los valores propios en `deploy/config.sh`, incluido el ID del repositorio
   de GitHub, con el cambio en un commit: `deploy_job.sh` exige el árbol de git
   limpio.
@@ -436,8 +443,6 @@ además puede pedir la identidad para GCP.
 
 - Probar la alerta de ausencia con una ausencia real, pausando Cloud
   Scheduler unas dos horas y media.
-- Limitar los secretos de GitHub a `main` con un *environment*, o retirar
-  `etl.yml` y con él la conexión a la base.
 - Migraciones versionadas con Alembic: hoy el esquema se aplica con
   `IF NOT EXISTS`, que no alcanza para cambiar tablas que ya tienen datos.
 - Separar el rol que crea las tablas del que carga los datos: hoy el ETL usa
