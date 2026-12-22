@@ -142,12 +142,28 @@ def scheduled_hours(runs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) 
 
     hourly_coverage mide DATOS, sin importar quien los trajo: una verificacion de
     despliegue (triggered_by = 'deploy') o una corrida local puede completar una
-    hora en la que Cloud Scheduler fallo. Esta metrica mide al programador, y por
-    eso solo cuenta 'cloud_scheduler' en vez de excluir los demas origenes.
+    hora en la que la corrida programada fallo. Por eso aqui solo cuenta
+    'cloud_scheduler', en vez de excluir los demas origenes. Una hora falla si
+    Cloud Scheduler no disparo o si su corrida no termino en 'ok' (p. ej. la API).
     """
     hours = pd.date_range(start, end, freq="h", inclusive="left")
     ok = runs[(runs["triggered_by"] == "cloud_scheduler") & (runs["status"] == "ok")]
     return pd.Series(hours.isin(ok["started_at"].dt.floor("h")), index=hours)
+
+
+def scheduled_until(runs: pd.DataFrame) -> pd.Timestamp:
+    """Fin (excluido) del periodo a evaluar con scheduled_hours.
+
+    Llega hasta la ultima corrida de CUALQUIER origen: si terminara en la ultima
+    programada, una caida de Cloud Scheduler al final no se contaria. La hora de
+    esa ultima corrida solo entra si ya tuvo corrida programada, porque puede
+    estar en curso. Limite: si al final no corrio nada, los CSV no lo muestran.
+    """
+    last_hour = runs["started_at"].max().floor("h")
+    scheduled = runs.loc[runs["triggered_by"] == "cloud_scheduler", "started_at"]
+    if (scheduled >= last_hour).any():
+        return last_hour + pd.Timedelta(hours=1)
+    return last_hour
 
 
 def runs_by_trigger(runs: pd.DataFrame) -> pd.Series:

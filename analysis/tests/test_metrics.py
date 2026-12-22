@@ -297,3 +297,21 @@ def test_scheduled_hours_requires_an_ok_run():
     result = metrics.scheduled_hours(runs, _local("2026-12-21 10:00"), _local("2026-12-21 12:00"))
 
     assert result.tolist() == [False, True]
+
+
+def test_scheduled_until_sees_scheduler_outage_at_the_end():
+    # Cloud Scheduler se cayo tras las 10:17; el despliegue de las 13:40 prueba que
+    # las 11:00 y 12:00 ya pasaron. La hora de la ultima corrida puede estar en curso.
+    runs = _runs(
+        [("2026-12-21 10:17", "cloud_scheduler", "ok"), ("2026-12-21 13:40", "deploy", "ok")]
+    )
+
+    assert metrics.scheduled_until(runs) == _local("2026-12-21 13:00")
+
+
+def test_scheduled_until_includes_last_hour_if_scheduler_already_ran():
+    runs = _runs(
+        [("2026-12-21 10:17", "cloud_scheduler", "failed"), ("2026-12-21 10:40", "deploy", "ok")]
+    )
+
+    assert metrics.scheduled_until(runs) == _local("2026-12-21 11:00")

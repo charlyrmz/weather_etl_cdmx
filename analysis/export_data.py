@@ -90,7 +90,9 @@ def export_tables(conn, out_dir: Path) -> dict[str, int]:
     Cada archivo se escribe en un temporal, y los definitivos se reemplazan solo
     cuando los dos COPY terminaron: si algo falla antes, quedan los anteriores.
     El temporal va en la misma carpeta porque el reemplazo solo es atomico
-    dentro del mismo disco.
+    dentro del mismo disco. Es atomico por archivo, no para el par: si el segundo
+    reemplazo falla (en Windows, con runs.csv abierto en Excel), sale el error y
+    hay que repetir la exportacion.
     """
     conn.set_session(isolation_level="REPEATABLE READ", readonly=True, autocommit=False)
     temporaries = {filename: out_dir / f"{filename}.tmp" for filename in EXPORTS}
