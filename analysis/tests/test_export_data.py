@@ -61,12 +61,62 @@ def test_export_tables_uses_readonly_session_and_utc(tmp_path):
 
     export_data.export_tables(conn, tmp_path)
 
-    assert conn.log[0] == ("set_session", {"readonly": True})
+    kind, options = conn.log[0]
+    assert kind == "set_session"
+    assert options["readonly"] is True
     first_copy = next(i for i, entry in enumerate(conn.log) if entry[0] == "copy")
     executes = [
         i for i, entry in enumerate(conn.log) if entry == ("execute", "SET TIME ZONE 'UTC'")
     ]
     assert executes and executes[0] < first_copy
+
+
+def test_export_tables_reads_both_tables_from_one_snapshot(tmp_path):
+    # Con READ COMMITTED (o autocommit) cada COPY ve una foto distinta: una
+    # corrida que termine entre los dos saldria en runs.csv sin sus lecturas.
+    conn = _FakeConnection()
+
+    export_data.export_tables(conn, tmp_path)
+
+    sessions = [options for kind, options in conn.log if kind == "set_session"]
+    assert sessions == [
+        {"isolation_level": "REPEATABLE READ", "readonly": True, "autocommit": False}
+    ]
+
+
+class _FailingConnection(_FakeConnection):
+    """Se corta a la mitad del segundo COPY, como una caida de red."""
+
+    def cursor(self):
+        return _FailingCursor(self.log)
+
+
+class _FailingCursor(_FakeCursor):
+    def copy_expert(self, sql, file):
+        super().copy_expert(sql, file)
+        if sum(1 for kind, _ in self.log if kind == "copy") == 2:
+            raise export_data.psycopg2.OperationalError("conexion cortada")
+
+
+def test_export_tables_keeps_previous_files_if_a_copy_fails(tmp_path):
+    for name in export_data.EXPORTS:
+        (tmp_path / name).write_text("anterior", encoding="utf-8")
+
+    with pytest.raises(export_data.psycopg2.OperationalError):
+        export_data.export_tables(_FailingConnection(), tmp_path)
+
+    # Ninguno cambia (ni el que si termino) y no quedan temporales.
+    contents = {path.name: path.read_text(encoding="utf-8") for path in tmp_path.iterdir()}
+    assert contents == {"readings.csv": "anterior", "runs.csv": "anterior"}
+
+
+def test_export_tables_leaves_no_temporary_files(tmp_path):
+    (tmp_path / "readings.csv").write_text("anterior", encoding="utf-8")
+
+    export_data.export_tables(_FakeConnection(), tmp_path)
+
+    assert sorted(path.name for path in tmp_path.iterdir()) == ["readings.csv", "runs.csv"]
+    assert (tmp_path / "readings.csv").read_text(encoding="utf-8") == "col_a,col_b\n1,2\n3,4\n"
 
 
 def test_export_tables_writes_both_files(tmp_path):

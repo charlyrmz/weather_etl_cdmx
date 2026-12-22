@@ -81,16 +81,34 @@ def _count_rows(path: Path) -> int:
 
 
 def export_tables(conn, out_dir: Path) -> dict[str, int]:
-    """Escribe readings.csv y runs.csv en out_dir; devuelve renglones por archivo."""
-    conn.set_session(readonly=True)
+    """Escribe readings.csv y runs.csv en out_dir; devuelve renglones por archivo.
+
+    Los dos COPY van en una sola transaccion REPEATABLE READ: ambos ven la misma
+    foto de la base. Con READ COMMITTED, una corrida que termine entre los dos
+    saldria en runs.csv sin sus lecturas en readings.csv.
+
+    Cada archivo se escribe en un temporal, y los definitivos se reemplazan solo
+    cuando los dos COPY terminaron: si algo falla antes, quedan los anteriores.
+    El temporal va en la misma carpeta porque el reemplazo solo es atomico
+    dentro del mismo disco. Es atomico por archivo, no para el par: si el segundo
+    reemplazo falla (en Windows, con runs.csv abierto en Excel), sale el error y
+    hay que repetir la exportacion.
+    """
+    conn.set_session(isolation_level="REPEATABLE READ", readonly=True, autocommit=False)
+    temporaries = {filename: out_dir / f"{filename}.tmp" for filename in EXPORTS}
     counts = {}
-    with conn.cursor() as cur:
-        cur.execute("SET TIME ZONE 'UTC'")
-        for filename, sql in EXPORTS.items():
-            path = out_dir / filename
-            with path.open("w", newline="", encoding="utf-8") as file:
-                cur.copy_expert(f"COPY ({sql}) TO STDOUT WITH CSV HEADER", file)
-            counts[filename] = _count_rows(path)
+    try:
+        with conn.cursor() as cur:
+            cur.execute("SET TIME ZONE 'UTC'")
+            for filename, sql in EXPORTS.items():
+                with temporaries[filename].open("w", newline="", encoding="utf-8") as file:
+                    cur.copy_expert(f"COPY ({sql}) TO STDOUT WITH CSV HEADER", file)
+                counts[filename] = _count_rows(temporaries[filename])
+        for filename, temporary in temporaries.items():
+            temporary.replace(out_dir / filename)
+    finally:
+        for temporary in temporaries.values():
+            temporary.unlink(missing_ok=True)
     return counts
 
 
