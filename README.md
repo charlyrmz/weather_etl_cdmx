@@ -1,233 +1,480 @@
-# Canalizacion de datos meteorologicos: CDMX y zona metropolitana
+# Pipeline ETL: clima de la CDMX y su zona metropolitana
 
-Pipeline ETL en Python que extrae el clima actual de cinco zonas de la Ciudad
-de Mexico y su zona metropolitana desde la API de OpenWeatherMap, limpia y
-normaliza los datos, y los carga en PostgreSQL para su analisis posterior.
+Pipeline de extracción, transformación y carga (ETL) que cada hora consulta
+el clima de cinco zonas de la Ciudad de México y su zona metropolitana en la
+API de OpenWeatherMap, lo limpia con Python y lo guarda en PostgreSQL (Neon).
+Corre en Google Cloud como un Cloud Run Job lanzado por Cloud Scheduler,
+tiene alertas por correo para corridas fallidas y para cuando deja de correr,
+y los cambios que llegan a `main` se despliegan solos, sin llaves de Google
+Cloud guardadas en GitHub.
 
-Proyecto de portafolio enfocado en los fundamentos de ingenieria de datos:
-extraccion desde una API publica, transformacion de datos crudos y carga en
-una base de datos relacional.
+Es parte de mi portafolio de ingeniería de datos. El objetivo no es solo que
+el código funcione, sino operar un pipeline real y documentar el porqué de
+cada decisión, con evidencia de sus propios datos.
 
-## Estado del proyecto
+**Stack:** Python · PostgreSQL (Neon) · psycopg2 · Docker · Cloud Run Jobs · Cloud Scheduler · Secret Manager · Cloud Monitoring · Workload Identity Federation · pandas · matplotlib · pytest · GitHub Actions
 
-- [x] Estructura del repositorio
-- [x] Esquema de base de datos (`sql/schema.sql`)
-- [x] Configuracion via variables de entorno
-- [x] Extraccion (`src/extract.py`)
-- [x] Transformacion (`src/transform.py`)
-- [x] Carga (`src/load.py`)
-- [x] Orquestador (`run_etl.py`)
-- [x] Pruebas unitarias de extraccion y transformacion
-- [x] Pruebas de integracion de carga (contra PostgreSQL real)
-- [x] Pruebas del orquestador
-- [x] CI con GitHub Actions (pruebas con PostgreSQL real en cada push)
-- [x] Despliegue continuo a Cloud Run con Workload Identity Federation
-
-## Zonas monitoreadas
-
-| Zona | Municipio/Alcaldia | Por que se incluyo |
-|---|---|---|
-| Centro Historico | Cuauhtemoc, CDMX | Referencia central, menor altitud relativa |
-| Tlalpan Centro | Tlalpan, CDMX | Zona sur, mayor altitud, suele ser mas fria |
-| Iztapalapa Centro | Iztapalapa, CDMX | Zona oriente, alta densidad poblacional |
-| Ecatepec Centro | Ecatepec de Morelos, Edo. Mex. | Zona norte metropolitana, fuera de CDMX |
-| Naucalpan Centro | Naucalpan de Juarez, Edo. Mex. | Zona poniente metropolitana, fuera de CDMX |
+<!-- PENDIENTE-DATOS: resultado visual. Insertar docs/img/temperatura_por_hora.png regenerada, con texto alternativo y una línea de contexto (periodo y días promediados). -->
+> ⏳ **Pendiente: datos finales (desde el 2026-12-24).** Aquí irá la gráfica
+> de temperatura por hora del día y zona.
 
 ## Arquitectura
 
-```
-OpenWeatherMap API
-        |
-        v
-  src/extract.py   ->  datos crudos en memoria (lista de dicts / JSON)
-        |
-        v
-  src/transform.py ->  limpieza, conversion de unidades, validacion
-        |
-        v
-  src/load.py      ->  INSERT en PostgreSQL (locations + weather_readings)
-        |
-        v
-   PostgreSQL (Docker)
+```mermaid
+flowchart LR
+    S["Cloud Scheduler<br/>minuto 17 de cada hora"] --> J["Cloud Run Job<br/>run_etl.py"]
+    A["API de<br/>OpenWeatherMap"] --> J
+    K["Secret Manager"] --> J
+    J --> N[("PostgreSQL<br/>en Neon")]
+    J -. "ejecuciones" .-> M["Cloud Monitoring<br/>alertas por correo"]
+    G["GitHub Actions<br/>push a main"] -- "imagen" --> R["Artifact Registry"]
+    G -- "actualiza y verifica" --> J
+    R --> J
+    E["GitHub Actions<br/>etl.yml, complemento"] -.-> N
+    N -- "rol de solo lectura" --> C["CSV y notebook<br/>de análisis"]
 ```
 
-## Decisiones de diseno
-
-Documentar el porque de cada decision es tan importante como el codigo
-mismo para un proyecto de portafolio. Aqui va el registro:
-
-- **psycopg2 con SQL parametrizado en lugar de un ORM o `pandas.to_sql`**:
-  los dos repos de referencia usan SQLAlchemy o Spark. Aqui se eligio SQL
-  directo a proposito, para practicar control fino sobre las consultas
-  (UPSERTs, manejo de duplicados) y porque ya tengo experiencia con un ORM
-  via Django REST Framework. Ver el SQL real ayuda a entender que hace el
-  ORM "por debajo".
-- **Restriccion UNIQUE en `(location_id, recorded_at)`**: el pipeline se
-  puede ejecutar mas de una vez sin generar filas duplicadas. Esto es
-  idempotencia, una propiedad que cualquier pipeline de produccion
-  necesita porque los reintentos y las ejecuciones manuales son inevitables.
-- **Variables de entorno con fallo inmediato (`fail fast`)**: si falta una
-  variable obligatoria, el programa truena al arrancar con un mensaje claro,
-  en vez de fallar a medias en el paso de carga, despues de haber gastado
-  llamadas a la API.
-- **Docker Compose solo para PostgreSQL**: la base de datos se levanta de
-  forma reproducible con un comando, pero el codigo Python corre en el
-  entorno local. Esto evita la complejidad de dockerizar todo desde el
-  inicio, manteniendo el enfoque en el codigo del ETL.
-- **Tabla `locations` separada de `weather_readings`**: evita repetir
-  nombre, municipio y coordenadas en cada lectura. Es la misma idea de
-  normalizacion que un esquema en estrella simplificado (dimension +
-  hechos), sin el peso de herramientas como Spark que no se justifican
-  para este volumen de datos.
-- **Conversion de Kelvin a Celsius hecha a mano en `transform.py`**: la
-  API de OpenWeatherMap puede regresar Celsius directo con el parametro
-  `units=metric`. A proposito no se usa ese parametro: el enunciado del
-  proyecto pide practicar la conversion de unidades, asi que extraer
-  datos en Kelvin y convertirlos explicitamente es mas codigo, pero es
-  el punto del ejercicio.
-- **`transform_one` regresa `None` en vez de lanzar una excepcion** cuando
-  falta temperatura o marca de tiempo, pero conserva el registro con
-  campos opcionales en `NULL` (humedad, viento, etc.) cuando solo falta
-  un dato secundario. La diferencia es a proposito: un dato indispensable
-  ausente invalida el registro completo, uno opcional no.
-- **`TIMESTAMPTZ` en lugar de `TIMESTAMP`**: con `TIMESTAMP` (sin zona
-  horaria), Postgres guarda la hora "de reloj" y el resultado depende de la
-  zona horaria de la sesion que inserta. `TIMESTAMPTZ` guarda el instante
-  exacto en UTC, asi que una consulta hecha con hora de la Ciudad de Mexico
-  y otra hecha en UTC ven el mismo momento.
-- **La carga es una sola transaccion**: si falla a la mitad, se revierte
-  todo, y nunca quedan ubicaciones o lecturas cargadas a medias.
-- **`ON CONFLICT DO UPDATE` para ubicaciones y `DO NOTHING` para lecturas**:
-  con `DO NOTHING`, `RETURNING` no regresa las filas que ya existian, y
-  `load.py` necesita el `location_id` de todas las ubicaciones. En las
-  lecturas si conviene `DO NOTHING`: lo que regresa `RETURNING` permite
-  contar cuantas lecturas eran nuevas y cuantas eran duplicadas.
-- **El orquestador comunica el resultado con codigos de salida**: `0` si
-  todo salio bien, `1` si fallo todo (no se extrajo nada o la carga lanzo
-  un error) y `2` si la corrida fue parcial (falto alguna ubicacion, pero
-  se cargo el resto). Un cron o GitHub Actions lee ese codigo para saber
-  si algo salio mal sin tener que leer los logs. Si una API key invalida
-  terminara con `0`, una corrida programada fallaria en silencio todos
-  los dias.
-- **Las pruebas de carga usan un PostgreSQL real, no mocks**: lo que se
-  prueba es el SQL (conflictos, transacciones, tipos). Cada prueba crea un
-  esquema temporal y lo borra al terminar, asi que nunca toca los datos
-  reales. Si no hay base disponible, esas pruebas se omiten.
-- **Despliegue desde GitHub Actions sin llaves (Workload Identity Federation)**:
-  una llave JSON guardada como secreto no caduca, y quien la copie puede
-  desplegar hasta que alguien la revoque. En su lugar, GitHub firma un token
-  que dice qué repositorio, rama y evento lo pidió, y GCP lo cambia por
-  credenciales temporales. El proveedor solo acepta tokens de este repositorio
-  (`assertion.repository_id`, que a diferencia del nombre no se reutiliza si el
-  repositorio se borra), de la rama `main` (`assertion.ref`) y del evento
-  `push` (`assertion.event_name`). El evento importa porque `workflow_run` y
-  `pull_request_target` también corren con la referencia de `main`, aunque los
-  provoque un pull request ajeno.
-- **Una cuenta desplegadora con permisos por recurso, no por proyecto**:
-  `etl-deployer` tiene `run.developer` solo sobre el Job `weather-etl`,
-  `artifactregistry.writer` solo sobre el repositorio de imágenes e
-  `iam.serviceAccountUser` solo sobre `etl-runner`. Se suplanta una cuenta de
-  servicio, en vez de dar los roles directo a la identidad de GitHub, porque
-  [Cloud Run no admite ese acceso directo](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services).
-  Límite conocido: quien puede cambiar la imagen que corre como `etl-runner`
-  puede leer sus secretos, así que la barrera real es quién escribe en `main`.
-- **Un despliegue no debe costar una hora de datos**: la imagen se prueba con
-  `--dry-run` (API real, sin tocar la base) antes de actualizar el Job, que solo
-  se actualiza entre los minutos 20 y 04 para no coincidir con la corrida del
-  minuto 17. Después se ejecuta una vez y, si falla, se restaura la definición
-  anterior completa. Si un cambio no afecta la imagen ni la configuración del
-  Job (por ejemplo, este README), no se despliega nada.
-
-## Como correrlo
-
-### Requisitos
-
-- Python 3.12 o superior
-- Docker y Docker Compose
-- Una API key gratuita de OpenWeatherMap (https://openweathermap.org/api)
-
-### Pasos
-
-1. Clonar el repositorio y entrar a la carpeta.
-2. Crear y activar un entorno virtual:
-
-   ```
-   python3 -m venv venv
-   source venv/bin/activate
-   ```
-
-3. Instalar dependencias:
-
-   ```
-   pip install -r requirements.txt
-   ```
-
-4. Copiar `.env.example` a `.env` y llenar tu API key y credenciales de
-   PostgreSQL:
-
-   ```
-   cp .env.example .env
-   ```
-
-5. Levantar PostgreSQL (el esquema se crea automaticamente en el primer
-   arranque gracias al volumen de inicializacion):
-
-   ```
-   docker compose up -d
-   ```
-
-   Si ya tienes PostgreSQL instalado en tu maquina usando el puerto 5432,
-   pon `POSTGRES_PORT=5433` en tu `.env`.
-
-6. Correr las pruebas (las de carga necesitan el contenedor del paso 5):
-
-   ```
-   pytest
-   ```
-
-7. Ejecutar el pipeline completo:
-
-   ```
-   python run_etl.py
-   ```
-
-   Con `--dry-run` extrae y transforma, pero no escribe nada en la base.
-   Sirve para revisar los datos antes de cargarlos.
-
-### Despliegue en Cloud Run
-
-Cada push a `main` que pasa el CI se despliega solo (job `deploy` de
-`.github/workflows/ci.yml`). La identidad y los permisos se crean una vez, con
-una cuenta Owner del proyecto; el script se puede repetir sin problema:
+Dentro del job, cada etapa vive en su propio módulo. Así la extracción y la
+transformación se prueban sin una base de datos ni llamadas reales a la API.
 
 ```
+run_etl.py             # orquesta las etapas, registra la corrida y devuelve el código de salida
+src/
+├── config.py          # lee las variables de entorno y falla de inmediato si falta una
+├── locations.py       # las cinco zonas y sus coordenadas
+├── extract.py         # llama a la API, con reintentos para errores pasajeros
+├── transform.py       # valida, convierte unidades y arma los registros
+├── load.py            # aplica el esquema, carga en una transacción y guarda la bitácora
+└── redaction.py       # quita secretos de los mensajes de error
+sql/
+├── schema.sql         # las tres tablas
+└── checks/            # consulta de cobertura de las últimas 24 horas
+deploy/
+├── config.sh          # nombres de proyecto, región y cuentas de servicio
+├── setup_gcp.sh       # una vez: APIs, registro, cuentas, secretos, canal de alertas y presupuesto
+├── setup_wif.sh       # una vez: identidad de GitHub Actions y sus permisos
+├── deploy_job.sh      # prueba, despliega, verifica y restaura si algo falla
+├── deploy_window.sh   # evita desplegar cerca del minuto 17
+├── schedule_job.sh    # programa la corrida horaria y las alertas
+├── cleanup_policy.json  # conserva las 5 imágenes más recientes
+└── monitoring/        # las dos políticas de alerta
+analysis/
+├── export_data.py     # exporta la base a data/*.csv con un rol de solo lectura
+├── metrics.py         # cobertura, temperatura por hora y latencia, con pandas
+└── weather_analysis.ipynb  # el análisis, sobre los CSV del repositorio
+data/                  # lecturas y corridas exportadas a CSV
+tests/                 # pruebas del ETL y de los scripts de despliegue
+.github/workflows/
+├── ci.yml             # pruebas y despliegue
+└── etl.yml            # corrida programada de GitHub, como complemento
+```
+
+## Fuente de datos
+
+Los datos vienen del endpoint
+[Current weather](https://openweathermap.org/current) de OpenWeatherMap
+(`/data/2.5/weather`), que responde un JSON por coordenada. Cada corrida
+hace una llamada por zona:
+
+| Zona | Municipio o alcaldía | Ubicación en la zona metropolitana |
+|---|---|---|
+| Centro Histórico | Cuauhtémoc, CDMX | Centro |
+| Tlalpan Centro | Tlalpan, CDMX | Sur |
+| Iztapalapa Centro | Iztapalapa, CDMX | Oriente |
+| Ecatepec Centro | Ecatepec de Morelos, Edo. Méx. | Norte |
+| Naucalpan Centro | Naucalpan de Juárez, Edo. Méx. | Poniente |
+
+**Límite de la fuente:** el clima actual de OpenWeatherMap sale de un modelo;
+no hay una estación meteorológica por zona. Una diferencia de alrededor de
+1 °C entre zonas puede venir del modelo y no de un microclima real.
+
+### Esquema
+
+`locations` guarda las zonas y `weather_readings`, una fila por zona y
+medición:
+
+| Columna de `weather_readings` | Tipo | Origen en la API |
+|---|---|---|
+| `reading_id` | serial | llave primaria (la genera la base) |
+| `location_id` | integer | llave foránea a `locations` |
+| `recorded_at` | timestamptz | `dt`: hora de la medición según la API |
+| `temperature_c`, `feels_like_c` | numeric(5,2) | `main.temp` y `main.feels_like`, de Kelvin a Celsius |
+| `humidity_pct` | smallint | `main.humidity` |
+| `pressure_hpa` | smallint | `main.pressure` |
+| `wind_speed_ms` | numeric(5,2) | `wind.speed` |
+| `weather_main`, `weather_description` | varchar | `weather[0].main` y `weather[0].description` |
+| `ingested_at` | timestamptz | hora de la carga (la pone la base) |
+
+`pipeline_runs` es la bitácora: una fila por intento de corrida, con inicio, fin, estado
+(`ok`, `partial` o `failed`), quién la lanzó, cuántos registros pasó cada
+etapa y el error, si lo hubo.
+
+## Decisiones de diseño
+
+### Del cron de GitHub a Cloud Run
+
+La primera versión programada corría con el `schedule` de GitHub Actions, que casi no
+disparaba. Entre su creación y la primera corrida de Cloud Scheduler (del 11
+al 16 de diciembre de 2026, hora de la CDMX) corrió **6 veces de unas 101
+esperadas**. Para descartar un error en el workflow publiqué otro mínimo, que
+solo hacía un `echo` cada 5 minutos: corrió 8 veces en cuatro días y medio,
+cuando tocaban cerca de 1,300. El problema no estaba en el código del ETL.
+
+Mientras tanto, una tarea programada de Windows cubría las horas en que mi
+laptop estaba prendida. Aun sumando las dos, el resultado fue insuficiente:
+
+| Antes de Cloud Run | Horas |
+|---|---|
+| Total del periodo | 102 |
+| Completas (dato de las 5 zonas) | 29 (28.4 %) |
+| Incompletas (dato de algunas zonas) | 1 |
+| Sin ningún dato | 72 |
+
+<!-- PENDIENTE-DATOS: agregar la columna "Con Cloud Run" con la salida de coverage_by_epoch y scheduled_hours. -->
+> ⏳ **Pendiente: datos finales (desde el 2026-12-24).** Aquí irá la misma
+> medición con Cloud Run, sobre el periodo completo.
+
+Elegí un Cloud Run **Job** y no un *Service* porque el ETL es una tarea que
+empieza y termina, no un servidor que espera peticiones, y su código de
+salida ya dice si salió bien. El workflow de GitHub (`etl.yml`) sigue activo
+como complemento. Cuando los dos corren en la misma hora suele quedar una
+segunda lectura, con otra hora de medición; el análisis promedia primero
+dentro de cada hora para que no pese doble.
+
+### Alertar también el silencio
+
+Una alerta de fallo no sirve si el pipeline ni siquiera arranca, que es
+justo lo que pasaba con GitHub. Por eso hay dos, ambas por correo:
+
+- **Ejecución fallida:** cuenta ejecuciones, no intentos. Cloud Run reintenta
+  una vez, y si el reintento lo resuelve no llega ningún correo.
+- **Ausencia:** dos horas sin ninguna ejecución terminada.
+
+La primera versión de la alerta de ausencia dio dos falsos positivos con el
+job funcionando bien. La métrica de Cloud Run tiene una serie por cada
+resultado (`succeeded`, `failed`) y la ausencia se evalúa **por serie**: tras
+el fallo que provoqué para probar la otra alerta, bastaron dos horas sin
+fallos para que `failed` contara como ausente. Se corrigió sumando las series
+antes de evaluar:
+
+```yaml
+perSeriesAligner: ALIGN_DELTA
+crossSeriesReducer: REDUCE_SUM
+groupByFields:
+  - resource.labels.job_name
+```
+
+La alerta de fallo se comprobó con un fallo provocado: el correo llegó. La de
+ausencia todavía no se ha probado con una ausencia real (ver "Próximos
+pasos").
+
+### Desplegar sin llaves de Google Cloud
+
+Una llave JSON guardada como secreto en GitHub sirve hasta que alguien la
+revoca, y quien la copie puede desplegar. En su lugar uso Workload Identity
+Federation: GitHub firma un token que dice qué repositorio, rama y evento lo
+pidió, y GCP lo cambia por credenciales temporales. El proveedor exige las
+tres condiciones:
+
+| Condición | Valor | Por qué |
+|---|---|---|
+| `repository_id` | el ID de este repositorio | el nombre de un repositorio borrado lo puede registrar otra persona; el ID no se reutiliza |
+| `ref` | `refs/heads/main` | un pull request no puede desplegar |
+| `event_name` | `push` | `workflow_run` y `pull_request_target` también corren con la referencia de `main`, aunque los provoque un pull request ajeno |
+
+Hay tres cuentas de servicio, y cada una recibe permisos sobre recursos
+específicos, nunca sobre el proyecto:
+
+| Cuenta | Para qué | Permisos |
+|---|---|---|
+| `etl-runner` | correr el job | leer sus dos secretos |
+| `etl-scheduler` | lanzar el job | `run.invoker` sobre el job |
+| `etl-deployer` | desplegar | `run.developer` sobre el job, `artifactregistry.writer` sobre el repositorio de imágenes, `iam.serviceAccountUser` sobre `etl-runner` |
+
+GitHub suplanta a `etl-deployer`, en vez de recibir los roles directamente,
+porque
+[Cloud Run no admite ese acceso directo](https://docs.cloud.google.com/iam/docs/federated-identity-supported-services).
+
+**Límites conocidos:** quien puede cambiar la imagen que corre como
+`etl-runner` puede leer sus secretos; por eso `main` está protegida y todo
+entra por pull request con el CI en verde. Además, la API key y la conexión a
+la base también son secretos del repositorio en GitHub, porque los usa
+`etl.yml`: quien tenga permiso de escritura podría leerlos desde otra rama.
+Hoy soy el único colaborador; limitarlos a `main` está en "Próximos pasos".
+
+### Un despliegue no debe costar una hora de datos
+
+El clima actual que no se guarda a su hora no se vuelve a pedir después, así
+que `deploy_job.sh` protege la corrida del minuto 17:
+
+1. **Compara:** si no cambió nada de la imagen ni de la configuración del job
+   (por ejemplo, solo este README), termina sin desplegar.
+2. **Prueba antes:** corre la imagen nueva con `--dry-run`, que llama a la API
+   real y no toca la base.
+3. **Espera la ventana segura:** solo actualiza entre los minutos 20 y 04.
+   Actualizar, verificar y restaurar tienen un límite de tiempo, y juntos
+   caben en los 12 minutos entre el cierre de la ventana y el minuto 17.
+4. **Verifica después:** ejecuta el job una vez, con sus secretos y la base
+   reales. Esa corrida queda en la bitácora como `deploy`, para no confundirla
+   con una horaria.
+5. **Restaura si algo falla:** intenta volver a la definición anterior
+   completa (imagen, memoria, secretos). Si no puede, restaura al menos la
+   imagen, y si tampoco, da el comando para hacerlo a mano.
+
+La restauración está cubierta por pruebas que simulan `gcloud` y `docker`,
+pero no se ha probado en GCP. Tampoco revierte la base: un cambio de
+esquema debe ser compatible con la versión anterior.
+
+### Carga idempotente y en una sola transacción
+
+Los reintentos y las corridas manuales son inevitables, así que la misma
+medición no debe guardarse dos veces. Lo garantiza la base, no el código, con
+`UNIQUE (location_id, recorded_at)`. Pasó con datos reales: dos corridas con
+cuatro minutos de diferencia, y en la segunda la API devolvió la misma
+medición para cuatro zonas.
+
+| Corrida (UTC) | Extraídas | Nuevas | Duplicadas omitidas |
+|---|---|---|---|
+| 2026-12-15 05:13 | 5 | 5 | 0 |
+| 2026-12-15 05:17 | 5 | 1 | 4 |
+
+El alcance es ese: una medición, no una hora. La API casi siempre devuelve
+una hora de medición nueva, y entonces la segunda corrida sí agrega lecturas.
+No las descarto porque son mediciones distintas; se agrupan en el análisis.
+
+Las dos tablas resuelven el conflicto de forma distinta a propósito:
+
+```sql
+-- Zonas: DO UPDATE, porque con DO NOTHING el RETURNING omite las filas que
+-- ya existían, y hace falta el location_id de todas.
+ON CONFLICT (name, municipio) DO UPDATE SET latitude = EXCLUDED.latitude, ...
+RETURNING location_id, name, municipio
+
+-- Lecturas: DO NOTHING. RETURNING solo trae las nuevas, y así se cuentan.
+ON CONFLICT (location_id, recorded_at) DO NOTHING
+RETURNING reading_id
+```
+
+Zonas y lecturas van en una sola transacción: si algo falla a la mitad, se
+revierte todo. La bitácora va en otra, para que una carga fallida también
+quede registrada.
+
+### Fallos visibles, con los secretos fuera de los logs
+
+Si una zona falla, las demás se cargan. El resultado se comunica con el
+código de salida, que es lo que lee Cloud Run:
+
+| Código | Significado | `status` en la bitácora |
+|---|---|---|
+| 0 | las cinco zonas se procesaron | `ok` |
+| 1 | fallo: no hay base, no se extrajo nada, o falló la carga o la bitácora | `failed`, si se pudo registrar |
+| 2 | corrida parcial: faltó alguna zona | `partial` |
+
+Una corrida parcial cuenta como fallo a propósito: Cloud Run la reintenta una
+vez, y con eso puede recuperar la zona que faltó por un error pasajero. Si no
+hay conexión con la base o no se puede aplicar el esquema, el programa
+termina antes de llamar a la API: ese caso no deja fila en la bitácora, pero
+sí un código 1.
+
+Los mensajes de error son un riesgo aparte. `requests` incluye la URL
+completa, con la llave de la API, y el controlador de PostgreSQL puede copiar
+partes de la cadena de conexión. Como los logs de GitHub Actions de un
+repositorio público también son públicos, `redaction.py` limpia esos textos
+antes de registrarlos. Es una red de seguridad, no una garantía; por eso, de
+un error de conexión el log solo muestra el tipo, nunca el mensaje.
+
+### Otras decisiones
+
+| Decisión | Por qué |
+|---|---|
+| SQL directo con `psycopg2`, no un ORM | Control fino de los `ON CONFLICT` y del `RETURNING`; el ORM ya lo practiqué con Django |
+| `TIMESTAMPTZ` en todas las fechas | Guarda el instante exacto; el resultado no depende de la zona horaria de la sesión |
+| Zonas en su propia tabla | El nombre y las coordenadas no se repiten en cada lectura |
+| Descartar una lectura sin temperatura u hora; aceptar `NULL` en lo demás | Sin esos dos datos la lectura no sirve; que falte la humedad no la invalida |
+| Convertir de Kelvin a Celsius en `transform.py` | La API puede hacerlo con `units=metric`; lo hago a mano para practicar la transformación |
+| Pruebas de carga con PostgreSQL real, no simulado | Lo que se prueba es el SQL: conflictos, transacciones y tipos. Usan un esquema temporal que se borra al final |
+| Dependencias con versión y hash, actions por SHA e imagen base por *digest* | Una versión alterada o movida no entra sin aviso; Dependabot propone las actualizaciones por pull request |
+| Analizar CSV exportados, no la base | Cualquiera puede repetir el análisis sin credenciales; la exportación usa un rol de solo lectura |
+
+## Resultados del análisis
+
+<!-- PENDIENTE-DATOS: llenar con las salidas de analysis/weather_analysis.ipynb tras la reexportación: periodo y número de lecturas, cobertura, temperatura por hora y zona, latencia. -->
+> ⏳ **Pendiente: datos finales (desde el 2026-12-24).** Aquí irán el periodo
+> analizado y las respuestas a tres preguntas:
+>
+> 1. **Cobertura:** ¿cuántas horas quedaron completas antes y después de
+>    Cloud Run?
+> 2. **Temperatura:** ¿cómo cambia por hora del día en cada zona?
+> 3. **Latencia:** ¿cuánto tarda en guardarse un dato desde la hora que
+>    reporta la API?
+
+El análisis está en
+[`analysis/weather_analysis.ipynb`](analysis/weather_analysis.ipynb), por
+ahora con una exportación preliminar.
+
+## Cómo correrlo
+
+### 1. Instalación
+
+Requiere Python 3.12 o superior, Docker y una
+[API key gratuita de OpenWeatherMap](https://openweathermap.org/api).
+
+```bash
+git clone https://github.com/charlyrmz/weather_etl_cdmx.git
+cd weather_etl_cdmx
+python -m venv .venv
+source .venv/bin/activate        # en Windows (PowerShell): .venv\Scripts\Activate.ps1
+pip install --require-hashes -r requirements-dev.txt
+```
+
+### 2. Configuración
+
+Copia `.env.example` a `.env` y llena la API key y las credenciales de la
+base local. Si ya usas el puerto 5432, pon `POSTGRES_PORT=5433`. El archivo
+`.env` está en `.gitignore`: no se sube al repositorio.
+
+```bash
+cp .env.example .env
+docker compose up -d
+```
+
+Para usar una base en la nube, define `DATABASE_URL` (con
+`sslmode=require`): tiene prioridad sobre las variables `POSTGRES_*`.
+
+### 3. Correr el pipeline
+
+```bash
+python run_etl.py --dry-run   # extrae y transforma, sin tocar la base
+python run_etl.py             # corrida completa
+```
+
+### 4. Correr las pruebas
+
+```bash
+pytest
+```
+
+Las pruebas de carga usan la base del paso 2 y se omiten si no hay ninguna
+disponible.
+
+### 5. Repetir el análisis
+
+El notebook solo lee los CSV de `data/`, así que no necesita credenciales.
+Sus dependencias van aparte, para no agrandar la imagen del ETL. Ese archivo
+está probado en Windows y Linux; en macOS le falta una dependencia
+(`appnope`):
+
+```bash
+pip install --require-hashes -r requirements-analysis.txt
+pytest analysis/tests
+jupyter nbconvert --to notebook --execute --inplace analysis/weather_analysis.ipynb
+```
+
+Para exportar datos nuevos, `python -m analysis.export_data` lee la base con
+`ANALYSIS_DATABASE_URL`, que se agrega a `.env`: la conexión de un rol creado
+aparte, que solo necesita `SELECT` sobre las tres tablas.
+
+### 6. Desplegar en Google Cloud
+
+Los scripts son de bash (en Windows, Git Bash). Antes de empezar hacen falta:
+
+- un proyecto de Google Cloud con facturación vinculada, y `gcloud` con el
+  componente `beta`, autenticado con una cuenta Owner;
+- Docker corriendo y la API key en `.env`;
+- en GitHub, los secretos `OPENWEATHER_API_KEY` (lo usa el despliegue) y
+  `DATABASE_URL` (lo usa `etl.yml`);
+- los valores propios en `deploy/config.sh`, incluido el ID del repositorio
+  de GitHub, con el cambio en un commit: `deploy_job.sh` exige el árbol de git
+  limpio.
+
+La primera vez se corren en este orden:
+
+```bash
+BILLING_ACCOUNT_ID=... ALERT_EMAIL=... bash deploy/setup_gcp.sh
+gcloud auth configure-docker us-east4-docker.pkg.dev
+bash deploy/deploy_job.sh
+bash deploy/schedule_job.sh
 bash deploy/setup_wif.sh
 ```
 
-Para volver a una versión anterior, se apunta el Job a su imagen (el tag es el
-hash corto del commit):
+`setup_gcp.sh` pide los dos secretos por teclado, sin mostrarlos, y crea un
+presupuesto que avisa del gasto, pero no lo corta. `setup_wif.sh` imprime al
+final el proveedor de identidad que va en el job `deploy` de
+`.github/workflows/ci.yml`, junto con la cuenta desplegadora. Desde ahí, cada
+push a `main` que cambie la imagen o la configuración del job se despliega
+solo.
 
-```
+Para volver a una versión anterior se apunta el job a su imagen, cuya
+etiqueta es el hash corto del commit:
+
+```bash
 gcloud run jobs update weather-etl --region=us-east4 --project=weather-etl-cdmx \
   --image=us-east4-docker.pkg.dev/weather-etl-cdmx/weather-etl/weather-etl:HASH
 ```
 
-Después hay que revertir el commit en `main`; si no, el siguiente despliegue
-volvería a subir el error.
+Eso solo cambia la imagen, no la memoria ni los secretos, y el registro
+conserva las 5 más recientes. Luego hay que revertir el commit en `main`; si
+no, el siguiente despliegue volvería a subir el error.
 
-## Como se construyo
+## Integración y despliegue continuos
 
-Construi este proyecto haciendo *pair programming* con Claude, el asistente
-de IA de Anthropic. Funciono como trabajar con un companero que tiene mas
-experiencia: decidimos juntos cada parte del diseno (la API, el esquema, la
-estrategia de reintentos, las pruebas), Claude propuso implementaciones y
-explico por que las hacia asi, y yo revise, cuestione y ajuste el codigo
-antes de integrarlo. El registro de decisiones de arriba salio de esas
-discusiones.
+[`ci.yml`](.github/workflows/ci.yml) corre en cada pull request y en cada
+push a `main`:
+
+| Job | Qué comprueba |
+|---|---|
+| `lint` | `ruff` (errores y formato) y `shellcheck` en los scripts de despliegue |
+| `docker` | la imagen se construye y arranca |
+| `tests` | las pruebas del ETL en Python 3.12 y 3.15, con PostgreSQL 16 real |
+| `analysis` | las pruebas de las métricas y el notebook completo, de principio a fin |
+| `deploy` | solo en `main` y si todo lo anterior pasó: despliega a Cloud Run |
+
+El token de GitHub solo puede leer el código; `deploy` es el único job que
+además puede pedir la identidad para GCP.
 
 ## Próximos pasos
 
-- Agregar pronostico a 5 dias, no solo clima actual.
-- Orquestar con Airflow para ejecuciones programadas.
-- Exponer los datos cargados a traves de una API hecha con Django REST
-  Framework.
+- Probar la alerta de ausencia con una ausencia real, pausando Cloud
+  Scheduler unas dos horas y media.
+- Limitar los secretos de GitHub a `main` con un *environment*, o retirar
+  `etl.yml` y con él la conexión a la base.
+- Migraciones versionadas con Alembic: hoy el esquema se aplica con
+  `IF NOT EXISTS`, que no alcanza para cambiar tablas que ya tienen datos.
+- Separar el rol que crea las tablas del que carga los datos: hoy el ETL usa
+  una sola credencial para ambas cosas.
+- Agregar el pronóstico a 5 días y compararlo con lo que después se registró.
+- Exponer los datos con una API en Django REST Framework.
+
+## Cómo se construyó
+
+Desarrollé este proyecto en colaboración con
+[Claude](https://www.anthropic.com/claude) (Anthropic), usándolo como
+compañero de *pair programming*. Yo definí el alcance, cuestioné las
+propuestas, revisé los cambios y tomé las decisiones finales. Claude aportó
+propuestas de arquitectura, implementación, revisión de código y
+explicaciones de los conceptos detrás de cada etapa.
+
+Varias de las decisiones más importantes salieron de operar el pipeline y
+revisar sus datos:
+
+- **Un cron que no corre no avisa:** los workflows programados terminaban en
+  verde, pero casi nunca arrancaban. Solo se vio al contar las corridas, y de
+  ahí salieron la migración a Cloud Run y la alerta de ausencia.
+- **Una alerta también se equivoca:** los falsos positivos de la alerta de
+  ausencia obligaron a entender cómo evalúa Cloud Monitoring cada serie.
+- **Idempotente no significa una fila por hora:** al contrastar este README
+  con los datos apareció que dos corridas en la misma hora casi siempre
+  guardan dos lecturas, porque la API cambia la hora de medición.
+- **Medir los datos no basta para medir el pipeline:** una corrida manual
+  puede completar una hora en la que falló la programada. El análisis cuenta
+  por separado las horas con una corrida correcta de Cloud Scheduler.
+- **Un lock depende de dónde se genera:** el del análisis, creado en Windows,
+  omitía dos paquetes que Linux sí necesita. Una revisión lo detectó antes de
+  que rompiera el CI, y ahora se fijan a mano.
+- **Revisión independiente:** agentes revisores separados examinaron las
+  ramas de la migración y del análisis. Entre otras cosas, señalaron que las alertas
+  debían filtrarse por job y que faltaba probar en el CI que la imagen
+  arrancara.
+
+Los diseños y planes de cada etapa están en
+[`docs/superpowers/`](docs/superpowers/).
