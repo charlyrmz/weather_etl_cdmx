@@ -88,30 +88,66 @@ def gaps(coverage: pd.DataFrame) -> pd.DataFrame:
     return streaks
 
 
+def _complete_zone_hours(readings: pd.DataFrame, since: pd.Timestamp) -> pd.DataFrame:
+    """Temperatura de cada zona en cada hora, solo de horas con las 5 zonas.
+
+    Una temperatura nula cuenta como zona faltante: no aporta al promedio.
+    """
+    valid = readings[(readings["recorded_at"] >= since) & readings["temperature_c"].notna()]
+    per_hour = (
+        valid.assign(hour_bucket=valid["recorded_at"].dt.floor("h"))
+        .groupby(["location_name", "hour_bucket"])["temperature_c"]
+        .mean()
+        .reset_index()
+    )
+    zones = per_hour.groupby("hour_bucket")["location_name"].transform("size")
+    complete = per_hour[zones == EXPECTED_ZONES]
+    return complete.assign(hour=complete["hour_bucket"].dt.hour)
+
+
 def temperature_by_hour(readings: pd.DataFrame, since: pd.Timestamp = CLOUD_START) -> pd.DataFrame:
     """Temperatura promedio por hora del dia (0-23), una columna por zona.
 
     Solo usa lecturas desde `since` (por defecto, la epoca completa de Cloud
     Run). Primero promedia cada zona dentro de cada hora y despues entre dias:
-    asi una hora con dos lecturas no pesa el doble que una con una. Las
-    temperaturas nulas se ignoran.
+    asi una hora con dos lecturas no pesa el doble que una con una.
+
+    Descarta las horas a las que les falta alguna zona, para comparar las 5
+    sobre los mismos dias: si a una le faltara justo un dia frio, saldria mas
+    calida sin serlo. No iguala los dias ENTRE horas (el primer y el ultimo dia
+    son parciales); days_by_hour dice cuantos promedia cada una.
     """
-    recent = readings[readings["recorded_at"] >= since]
-    per_hour = (
-        recent.assign(hour_bucket=recent["recorded_at"].dt.floor("h"))
-        .groupby(["location_name", "hour_bucket"])["temperature_c"]
-        .mean()
-        .reset_index()
-    )
-    per_hour["hour"] = per_hour["hour_bucket"].dt.hour
-    return per_hour.pivot_table(
+    return _complete_zone_hours(readings, since).pivot_table(
         index="hour", columns="location_name", values="temperature_c", aggfunc="mean"
     )
 
 
+def days_by_hour(readings: pd.DataFrame, since: pd.Timestamp = CLOUD_START) -> pd.Series:
+    """Dias que promedia temperature_by_hour en cada hora del dia."""
+    return _complete_zone_hours(readings, since).groupby("hour")["hour_bucket"].nunique()
+
+
 def freshness_minutes(readings: pd.DataFrame) -> pd.Series:
-    """Minutos entre la medicion que reporta la API y su carga en la base."""
+    """Minutos entre la medicion que reporta la API y su carga en la base.
+
+    Mide la latencia del pipeline, no la antiguedad de una medicion fisica: el
+    `dt` de OpenWeatherMap (recorded_at) es casi siempre la hora de la peticion.
+    Los valores de varios minutos son respuestas con un `dt` ya atrasado.
+    """
     return (readings["ingested_at"] - readings["recorded_at"]).dt.total_seconds() / 60
+
+
+def scheduled_hours(runs: pd.DataFrame, start: pd.Timestamp, end: pd.Timestamp) -> pd.Series:
+    """Horas de [start, end) con al menos una corrida de Cloud Scheduler en 'ok'.
+
+    hourly_coverage mide DATOS, sin importar quien los trajo: una verificacion de
+    despliegue (triggered_by = 'deploy') o una corrida local puede completar una
+    hora en la que Cloud Scheduler fallo. Esta metrica mide al programador, y por
+    eso solo cuenta 'cloud_scheduler' en vez de excluir los demas origenes.
+    """
+    hours = pd.date_range(start, end, freq="h", inclusive="left")
+    ok = runs[(runs["triggered_by"] == "cloud_scheduler") & (runs["status"] == "ok")]
+    return pd.Series(hours.isin(ok["started_at"].dt.floor("h")), index=hours)
 
 
 def runs_by_trigger(runs: pd.DataFrame) -> pd.Series:
