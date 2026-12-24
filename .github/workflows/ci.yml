@@ -126,6 +126,11 @@ jobs:
     needs: [lint, docker, tests, analysis]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
+    # OPENWEATHER_API_KEY es un secreto de este environment, limitado a la rama main: un
+    # workflow de otra rama no puede leerlo. Se crea a mano ANTES de usarlo: si no
+    # existe, GitHub lo crea solo y sin limite de rama. Con environment, el `sub` del
+    # token OIDC ya no trae la rama, pero setup_wif.sh revisa `ref`, no `sub`.
+    environment: produccion
     # Puede esperar hasta 15 min la ventana segura (ver deploy_window.sh).
     timeout-minutes: 40
     # Un despliegue a la vez. No se cancela el que va en curso: cortarlo a la
