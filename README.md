@@ -14,9 +14,11 @@ cada decisión, con evidencia de sus propios datos.
 
 **Stack:** Python · PostgreSQL (Neon) · psycopg2 · Docker · Cloud Run Jobs · Cloud Scheduler · Secret Manager · Cloud Monitoring · Workload Identity Federation · pandas · matplotlib · pytest · GitHub Actions
 
-<!-- PENDIENTE-DATOS: resultado visual. Insertar docs/img/temperatura_por_hora.png regenerada, con texto alternativo y una línea de contexto (periodo y días promediados). -->
-> ⏳ **Pendiente: datos finales (desde el 2026-12-24).** Aquí irá la gráfica
-> de temperatura por hora del día y zona.
+<p align="center">
+  <img src="docs/img/temperatura_por_hora.png" alt="Temperatura promedio por hora del día en cinco zonas de la CDMX y su zona metropolitana. Las cinco curvas suben de unos 11 a 13 °C a las 06:00 hasta unos 22 a 23 °C a las 15:00. Ecatepec Centro, destacada en azul, es la más fría de 00:00 a 06:00." width="700">
+</p>
+
+<p align="center"><em>Promedio de 8 a 9 días por hora, del 16 al 24 de diciembre de 2026: Ecatepec es la zona más fría de madrugada. La gráfica sale de <code>analysis/weather_analysis.ipynb</code>.</em></p>
 
 ## Arquitectura
 
@@ -103,34 +105,35 @@ medición:
 | `weather_main`, `weather_description` | varchar | `weather[0].main` y `weather[0].description` |
 | `ingested_at` | timestamptz | hora de la carga (la pone la base) |
 
-`pipeline_runs` es la bitácora: una fila por intento de corrida, con inicio, fin, estado
-(`ok`, `partial` o `failed`), quién la lanzó, cuántos registros pasó cada
-etapa y el error, si lo hubo.
+`pipeline_runs` es la bitácora: una fila por intento de corrida, con inicio,
+fin, estado (`ok`, `partial` o `failed`), quién la lanzó, cuántos registros
+pasó cada etapa y el error, si lo hubo.
 
 ## Decisiones de diseño
 
 ### Del cron de GitHub a Cloud Run
 
-La primera versión programada corría con el `schedule` de GitHub Actions, que casi no
-disparaba. Entre su creación y la primera corrida de Cloud Scheduler (del 11
+La primera versión programada corría con el `schedule` de GitHub Actions, que
+casi no disparaba. Entre su creación y la primera corrida de Cloud Scheduler (del 11
 al 16 de diciembre de 2026, hora de la CDMX) corrió **6 veces de unas 101
 esperadas**. Para descartar un error en el workflow publiqué otro mínimo, que
 solo hacía un `echo` cada 5 minutos: corrió 8 veces en cuatro días y medio,
 cuando tocaban cerca de 1,300. El problema no estaba en el código del ETL.
 
 Mientras tanto, una tarea programada de Windows cubría las horas en que mi
-laptop estaba prendida. Aun sumando las dos, el resultado fue insuficiente:
+laptop estaba prendida. Aun sumando las dos, menos de un tercio de las horas quedó completo:
 
-| Antes de Cloud Run | Horas |
-|---|---|
-| Total del periodo | 102 |
-| Completas (dato de las 5 zonas) | 29 (28.4 %) |
-| Incompletas (dato de algunas zonas) | 1 |
-| Sin ningún dato | 72 |
+| Horas | Antes (GitHub y Windows) | Con Cloud Run |
+|---|---|---|
+| Total del periodo | 102 | 201 |
+| Completas (dato de las 5 zonas) | 29 (28.4 %) | 200 (99.5 %) |
+| Incompletas (dato de algunas zonas) | 1 | 0 |
+| Sin ningún dato | 72 | 1 |
 
-<!-- PENDIENTE-DATOS: agregar la columna "Con Cloud Run" con la salida de coverage_by_epoch y scheduled_hours. -->
-> ⏳ **Pendiente: datos finales (desde el 2026-12-24).** Aquí irá la misma
-> medición con Cloud Run, sobre el periodo completo.
+El corte es el 16 de diciembre a las 02:00, y la medición llega al 24 de
+diciembre a las 10:00. Las 200 horas completas tienen además su propia corrida
+correcta de Cloud Scheduler: ninguna se completó gracias a otro origen. La
+única hora vacía fue una caída de la API (ver "Alertar también el silencio").
 
 Elegí un Cloud Run **Job** y no un *Service* porque el ETL es una tarea que
 empieza y termina, no un servidor que espera peticiones, y su código de
@@ -167,9 +170,16 @@ groupByFields:
   - resource.labels.job_name
 ```
 
-La alerta de fallo se comprobó con un fallo provocado: el correo llegó. La de
-ausencia todavía no se ha probado con una ausencia real (ver "Próximos
-pasos").
+La alerta de fallo se comprobó primero con un fallo provocado y después con
+uno real. El 24 de diciembre a las 04:17, OpenWeatherMap dejó de responder
+bien en las cinco zonas: tiempos de espera agotados, errores 502 y conexiones
+cortadas. La caída cubrió los dos intentos del job, unos cinco minutos, y el
+correo llegó a las 04:31. La corrida de las 05:17 ya salió bien. Esa hora se
+queda vacía: la API solo da el clima actual, y rellenarla sería inventar el
+dato.
+
+La alerta de ausencia todavía no se ha probado con una ausencia real (ver
+"Próximos pasos").
 
 ### Desplegar sin llaves de Google Cloud
 
@@ -302,19 +312,37 @@ un error de conexión el log solo muestra el tipo, nunca el mensaje.
 
 ## Resultados del análisis
 
-<!-- PENDIENTE-DATOS: llenar con las salidas de analysis/weather_analysis.ipynb tras la reexportación: periodo y número de lecturas, cobertura, temperatura por hora y zona, latencia. -->
-> ⏳ **Pendiente: datos finales (desde el 2026-12-24).** Aquí irán el periodo
-> analizado y las respuestas a tres preguntas:
->
-> 1. **Cobertura:** ¿cuántas horas quedaron completas antes y después de
->    Cloud Run?
-> 2. **Temperatura:** ¿cómo cambia por hora del día en cada zona?
-> 3. **Latencia:** ¿cuánto tarda en guardarse un dato desde la hora que
->    reporta la API?
+Son 1,344 lecturas y 273 corridas, del 11 al 24 de diciembre de 2026. El
+análisis completo está en
+[`analysis/weather_analysis.ipynb`](analysis/weather_analysis.ipynb).
 
-El análisis está en
-[`analysis/weather_analysis.ipynb`](analysis/weather_analysis.ipynb), por
-ahora con una exportación preliminar.
+**Cobertura: ¿sirvió mover la ejecución a Cloud Run?** Sí: las horas completas
+pasaron de 28.4 % a 99.5 %. En 201 horas solo se perdió una, por una caída de
+la API.
+
+**Temperatura: ¿cómo cambia por hora del día en cada zona?** Con los datos
+desde el 16 de diciembre, entre 8 y 9 días por cada hora:
+
+- Ecatepec es la zona más fría en cada hora de 00:00 a 06:00, en promedio
+  1.0 °C por debajo de las otras cuatro. Es un patrón constante en estos
+  datos, pero no prueba un microclima: 1 °C es el margen que puede venir del
+  modelo de la API.
+- No hay una zona "más cálida": Naucalpan y el Centro Histórico difieren en
+  0.04 °C.
+- Las zonas se parecen mucho: al comparar sus promedios por hora, la mayor
+  diferencia es de 1.8 °C, a las 05:00.
+
+Con solo 1 o 2 días por hora, la ventaja de Ecatepec parecía de 1.8 °C. Al
+juntar más días bajó a 1.0 °C, y por eso esperé antes de publicar la cifra.
+
+**Latencia: ¿cuánto tarda en guardarse un dato?** El 84 % de las lecturas se
+guarda en un minuto o menos desde la hora que reporta la API, y la mediana es
+de 0 minutos. El máximo, 14.5 minutos, no es lentitud del ETL, cuya corrida
+exitosa más larga duró 11.7 segundos: son respuestas en las que la API entregó
+una medición ya atrasada.
+
+**Límites:** son 8 a 9 días de diciembre, en temporada seca, así que no dicen
+nada de las lluvias ni del resto del año.
 
 ## Cómo correrlo
 
