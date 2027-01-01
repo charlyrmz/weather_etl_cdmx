@@ -3,5 +3,5 @@
 # transitivas, con version exacta y hash) con:
 #   pip-compile --generate-hashes --allow-unsafe requirements.in
 requests==2.34.2
-python-dotenv==1.2.4
+python-dotenv==1.2.5
 psycopg2-binary==2.9.13
