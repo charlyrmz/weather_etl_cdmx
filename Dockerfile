@@ -5,7 +5,7 @@
 # hoy y en seis meses se construya exactamente la misma base. Dependabot
 # propone el digest nuevo por PR. "slim" pesa mucho menos que la imagen
 # completa y trae lo necesario para correr Python.
-FROM python:3.15-slim@sha256:b70a7fb3e60ceaf202ec9643be7d05cfddd334840ec58c54cda64242d743e41d
+FROM python:3.15-slim@sha256:0f67aa500f18586fe4e9bb124c4431661e28e5254fddab76027fc8b8fc751b8a
 
 # No escribir archivos .pyc: en un contenedor efimero no sirven de nada.
 # No usar buffer en stdout/stderr: asi cada linea de log llega de inmediato a
